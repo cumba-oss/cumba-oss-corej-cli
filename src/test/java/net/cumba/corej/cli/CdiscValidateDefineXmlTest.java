@@ -55,48 +55,110 @@ class CdiscValidateDefineXmlTest
      *
      * <p>
      * Both Define-XML versions are published so the test does not depend on which version the
-     * fixture happens to declare.
+     * fixture happens to declare. Three families are published — {@code CDISC}, {@code FDA},
+     * {@code PMDA} — so a family the engine's code never names ({@code FDA}) can be selected
+     * (PLAN-define-families-from-packages, B-10).
      * </p>
      */
     private static String defineRules(Path aDir) throws IOException
     {
         Path dir = Files.createDirectories(aDir.resolve("define-rules"));
-        for (String version : new String[]
+        StringBuilder entries = new StringBuilder();
+        for (String[] family : new String[][]
         {
-                "2.0", "2.1"
+                {
+                        "CDISC", "DEFINE-XML-0001"
+                },
+                {
+                        "FDA", "FDA-DX0001"
+                },
+                {
+                        "PMDA", "PMDA-DD9001"
+                }
         })
         {
-            Files.writeString(
-                    dir.resolve("rules-define-cdisc-" + version.replace('.', '-') + ".json"), """
-                            {
-                              "family" : "CDISC",
-                              "version" : "%s",
-                              "rules" : {
-                                "DEFINE-XML-0001" : {
-                                  "Rule_Id" : "DEFINE-XML-0001",
-                                  "Rule_Set" : "CDISC",
-                                  "Element" : "ODM",
-                                  "Applicable_Versions" : [ "%s" ],
-                                  "Plain_Text_Rule" : "The ODM element must carry a FileOID.",
-                                  "Message" : "Attribute FileOID is missing for element ODM.",
-                                  "Check" : { "kind" : "exists", "target" : "@FileOID" }
-                                }
-                              }
+            for (String version : new String[]
+            {
+                    "2.0", "2.1"
+            })
+            {
+                String file = "rules-define-" + family[0].toLowerCase(java.util.Locale.ROOT) + "-"
+                        + version.replace('.', '-') + ".json";
+                Files.writeString(dir.resolve(file), """
+                        {
+                          "family" : "%s",
+                          "version" : "%s",
+                          "rules" : {
+                            "%s" : {
+                              "Rule_Id" : "%s",
+                              "Rule_Set" : "%s",
+                              "Element" : "ODM",
+                              "Applicable_Versions" : [ "%s" ],
+                              "Plain_Text_Rule" : "The ODM element must carry a FileOID.",
+                              "Message" : "Attribute FileOID is missing for element ODM.",
+                              "Check" : { "kind" : "exists", "target" : "@FileOID" }
                             }
-                            """.formatted(version, version), StandardCharsets.UTF_8);
+                          }
+                        }
+                        """.formatted(family[0], version, family[1], family[1], family[0], version),
+                        StandardCharsets.UTF_8);
+                entries.append(entries.isEmpty() ? "" : ",\n").append("    { \"file\" : \"")
+                        .append(file).append("\", \"family\" : \"").append(family[0])
+                        .append("\", \"version\" : \"").append(version)
+                        .append("\", \"ruleCount\" : 1 }");
+            }
         }
-        Files.writeString(dir.resolve("packages.json"), """
-                {
-                  "generatedFrom" : "test",
-                  "packages" : [
-                    { "file" : "rules-define-cdisc-2-0.json", "family" : "CDISC",
-                      "version" : "2.0", "ruleCount" : 1 },
-                    { "file" : "rules-define-cdisc-2-1.json", "family" : "CDISC",
-                      "version" : "2.1", "ruleCount" : 1 }
-                  ]
-                }
-                """, StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("packages.json"),
+                "{\n  \"generatedFrom\" : \"test\",\n  \"packages\" : [\n" + entries + "\n  ]\n}\n",
+                StandardCharsets.UTF_8);
         return dir.toString();
+    }
+
+
+    /**
+     * A Define-XML 1.0 document: the engine returns its out-of-scope report before selecting rules.
+     */
+    private Path define10() throws IOException
+    {
+        Path define = tempDir.resolve("define-10.xml");
+        Files.writeString(define, """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ODM xmlns="http://www.cdisc.org/ns/odm/v1.3"
+                     xmlns:def="http://www.cdisc.org/ns/def/v1.0" FileOID="F1" ODMVersion="1.3.2">
+                  <Study OID="S1"><MetaDataVersion OID="M1" Name="m"/></Study>
+                </ODM>
+                """, StandardCharsets.UTF_8);
+        return define;
+    }
+
+
+    /**
+     * A site package ({@code --define-rules-file}): no {@code family}, one rule without
+     * {@code Rule_Set}, one {@code CDISC} rule without {@code Source_Type}; both fire on the
+     * fixture.
+     */
+    private Path sitePackage(String aSecondRuleSet) throws IOException
+    {
+        Path site = tempDir.resolve("site.json");
+        Files.writeString(site, """
+                {
+                  "version" : "2.1",
+                  "rules" : {
+                    "SITE-0001" : {
+                      "Rule_Id" : "SITE-0001", "Element" : "ODM", "Applicable_Versions" : [ "2.1" ],
+                      "Plain_Text_Rule" : "t", "Message" : "no such attribute",
+                      "Check" : { "kind" : "exists", "target" : "@NoSuchAttribute" }
+                    },
+                    "SITE-0002" : {
+                      "Rule_Id" : "SITE-0002", "Rule_Set" : "%s", "Element" : "ODM",
+                      "Applicable_Versions" : [ "2.1" ],
+                      "Plain_Text_Rule" : "t", "Message" : "no such attribute",
+                      "Check" : { "kind" : "exists", "target" : "@NoSuchAttribute" }
+                    }
+                  }
+                }
+                """.formatted(aSecondRuleSet), StandardCharsets.UTF_8);
+        return site;
     }
 
     @TempDir
@@ -740,6 +802,134 @@ class CdiscValidateDefineXmlTest
 
         assertEquals(2, rc, "an unknown --define-family is a usage error");
         assertTrue(cap.errAsString().contains("NOT-A-SHEET"), cap.errAsString());
+        // The refusal names what the corpus publishes, not a list compiled into the engine.
+        assertTrue(cap.errAsString().contains("publishes: CDISC, FDA, PMDA"), cap.errAsString());
+        assertFalse(Files.exists(tempDir.resolve("x.define.json")));
+    }
+
+
+    /**
+     * A-2: the engine returns a Define-XML 1.0 document's out-of-scope report before it ever
+     * selects rules, so without the CLI's manifest pre-check an unknown family would exit 0 here.
+     */
+    @Test
+    void validateXml_unknownDefineFamily_onADefine10Document_isStillAUsageError() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data"));
+
+        Captured cap = new Captured();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", emptyData.toString(), "-dxp", define10().toString(), "-vx", "--define-family",
+                "PMAD", "-o", tempDir.resolve("x.json").toString(), "--define-rules-dir",
+                defineRules(tempDir)
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc, cap.errAsString());
+        assertTrue(cap.errAsString().contains("PMAD"), cap.errAsString());
+        assertFalse(Files.exists(tempDir.resolve("x.define.json")),
+                "no report: the typo is refused before the 1.0 short-circuit can write one");
+    }
+
+
+    /** B-10: a family no engine code names is selectable because the corpus publishes it. */
+    @Test
+    void validateXml_aThirdFamilyTheEngineNeverNamed_selectsAndRuns() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data"));
+        Path output = tempDir.resolve("fda.json");
+
+        Captured cap = new Captured();
+        runTolerant(new String[]
+        {
+                "-d", emptyData.toString(), "-dxp", fixture().toString(), "-vx", "-o",
+                output.toString(), "--rules-dir", tempDir.toString(), "--define-rules-dir",
+                defineRules(tempDir), "--define-family", "FDA"
+        }, cap);
+
+        java.util.Map<String, JsonNode> executions = executionsById(
+                tempDir.resolve("fda.define.json"));
+        assertTrue(executions.containsKey("FDA-DX0001"),
+                "the FDA package ran: " + executions.keySet());
+        assertFalse(executions.containsKey("DEFINE-XML-0001"),
+                "only the named family ran: " + executions.keySet());
+    }
+
+
+    @Test
+    void validateXml_defineFamily_isMatchedIgnoringCase() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data"));
+        Path output = tempDir.resolve("lc.json");
+
+        Captured cap = new Captured();
+        runTolerant(new String[]
+        {
+                "-d", emptyData.toString(), "-dxp", fixture().toString(), "-vx", "-o",
+                output.toString(), "--rules-dir", tempDir.toString(), "--define-rules-dir",
+                defineRules(tempDir), "--define-family", "cdisc"
+        }, cap);
+
+        assertTrue(executionsById(tempDir.resolve("lc.define.json")).containsKey("DEFINE-XML-0001"),
+                cap.errAsString());
+    }
+
+
+    /**
+     * A-1 / DF1 (a): a site package loads without a {@code family} and with a rule lacking
+     * {@code Rule_Set}; its {@code CDISC} rule without {@code Source_Type} reports under category
+     * {@code CDISC} (the enum era said {@code SPECIFICATION}), its family-less rule under
+     * {@code SPECIFICATION}. The define lane does not abort — the report is written; the data lane
+     * on an empty library exits non-zero by design here, as in every other case of this class, so
+     * the lane's success is read from the report, not the process exit code.
+     */
+    @Test
+    void validateXml_sitePackage_loadsAndReportsUnderItsFamilyCategory() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data"));
+        Path output = tempDir.resolve("site-run.json");
+
+        Captured cap = new Captured();
+        runTolerant(new String[]
+        {
+                "-d", emptyData.toString(), "-dxp", fixture().toString(), "-vx", "-o",
+                output.toString(), "--rules-dir", tempDir.toString(), "--define-rules-dir",
+                defineRules(tempDir), "--define-family", "CDISC", "--define-rules-file",
+                sitePackage("CDISC").toString()
+        }, cap);
+
+        Path defineJson = tempDir.resolve("site-run.define.json");
+        assertTrue(Files.exists(defineJson), "the site package must load: " + cap.errAsString());
+        JsonNode root = MAPPER.readTree(Files.readString(defineJson, StandardCharsets.UTF_8));
+        java.util.Map<String, String> categories = new java.util.HashMap<>();
+        for (JsonNode finding : root.get("findings"))
+        {
+            categories.put(finding.get("ruleId").asText(), finding.get("category").asText());
+        }
+        assertEquals("CDISC", categories.get("SITE-0002"),
+                "a CDISC rule without Source_Type: " + categories);
+        assertEquals("SPECIFICATION", categories.get("SITE-0001"),
+                "a rule with neither field keeps SPECIFICATION: " + categories);
+    }
+
+
+    /** M-1: a site rule naming a family the corpus does not publish is refused, as the enum did. */
+    @Test
+    void validateXml_sitePackageNamingAnUnpublishedFamily_isUsageError() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data"));
+
+        Captured cap = new Captured();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", emptyData.toString(), "-dxp", fixture().toString(), "-vx", "-o",
+                tempDir.resolve("bad.json").toString(), "--define-rules-dir", defineRules(tempDir),
+                "--define-family", "CDISC", "--define-rules-file", sitePackage("PMAD").toString()
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc, cap.errAsString());
+        assertTrue(cap.errAsString().contains("PMAD"), cap.errAsString());
+        assertFalse(Files.exists(tempDir.resolve("bad.define.json")));
     }
 
 

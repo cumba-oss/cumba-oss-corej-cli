@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.CoreLibraryAccess;
@@ -46,8 +47,9 @@ import net.cumba.corej.define.conformance.engine.DefineConformanceEngine;
 import net.cumba.corej.define.conformance.engine.DefineConformanceInput;
 import net.cumba.corej.define.conformance.engine.DefineConformanceReport;
 import net.cumba.corej.define.conformance.engine.JsonReportWriter;
+import net.cumba.corej.define.conformance.rule.DefineRulePackageManifest;
 import net.cumba.corej.define.conformance.rule.DefineRuleSelectionException;
-import net.cumba.corej.define.conformance.rule.RuleSet;
+import net.cumba.corej.define.conformance.rule.RuleRepository;
 import net.cumba.datatable.dictionary.convert.DictionaryConverter;
 import net.cumba.datatable.dictionary.convert.DictionaryDirectoryResolver;
 import net.cumba.datatable.dictionary.convert.DictionaryInstaller;
@@ -129,7 +131,9 @@ import picocli.CommandLine.ParseResult;
  *                                         (exit 2, no report of either kind)
  *   -dv, --define-version &lt;ver&gt;           Define-XML version (2-1, 2.0); selects the
  *                                         rule package, so a bogus value is an error
- *        --define-family &lt;sheet&gt;           REQUIRED for -vx: CDISC and/or PMDA
+ *        --define-family &lt;family&gt;          REQUIRED for -vx: one or more families from the
+ *                                         define corpus's packages.json (shipped: CDISC,
+ *                                         PMDA); repeatable or comma-separated; no default
  *   -r,  --rules &lt;CORE-id&gt;                include only matching rule ids (repeatable)
  *   -er, --exclude-rules &lt;CORE-id&gt;        exclude matching rule ids (repeatable)
  *   -ds, --dataset &lt;name&gt;[,&lt;name&gt;...]      validate only these library members; the rest are
@@ -2049,8 +2053,10 @@ public final class CdiscValidate
 
         // Selection intent, not a corpus: the engine resolves the packages itself, because the
         // (family, version) key is only complete once it has read the document's version.
+        List<String> defineFamilies = parseDefineFamilies(args.defineFamilies);
+        precheckDefineFamilies(defineFamilies, args.defineRulesDir);
         builder.rulesDir(args.defineRulesDir == null ? null : Path.of(args.defineRulesDir))
-                .families(parseDefineFamilies(args.defineFamilies))
+                .families(defineFamilies)
                 .rulesFiles(args.defineRulesFiles.stream().map(Path::of).toList());
 
         // Pre-flight the one input the caller supplies directly. This used to be covered by a
@@ -2239,35 +2245,70 @@ public final class CdiscValidate
 
 
     /**
-     * Parses {@code --define-family} values into {@link RuleSet} constants, case-insensitively. An
-     * unknown name is a usage error naming the accepted values — the alternative, dropping it,
-     * would silently narrow the run.
+     * Parses {@code --define-family} values into trimmed, case-insensitively distinct family names
+     * (the first spelling of a repeat is kept). The names are data, resolved against the define
+     * corpus's {@code packages.json} — by {@link #precheckDefineFamilies} here when the manifest
+     * reads, and by the engine in any case (PLAN-define-families-from-packages) — so this parser
+     * carries no family list of its own.
      */
-    private static List<RuleSet> parseDefineFamilies(List<String> aRaw)
+    private static List<String> parseDefineFamilies(List<String> aRaw)
     {
-        List<RuleSet> families = new ArrayList<>();
+        List<String> families = new ArrayList<>();
         for (String raw : aRaw)
         {
             String token = raw.trim();
-            if (token.isEmpty())
+            if (!token.isEmpty() && families.stream().noneMatch(f -> f.equalsIgnoreCase(token)))
             {
-                continue;
-            }
-            try
-            {
-                RuleSet family = RuleSet.valueOf(token.toUpperCase(Locale.ROOT));
-                if (!families.contains(family))
-                {
-                    families.add(family);
-                }
-            }
-            catch (IllegalArgumentException _)
-            {
-                throw new UsageException("unknown --define-family \"" + token + "\"; expected one"
-                        + " of " + java.util.Arrays.toString(RuleSet.values()));
+                families.add(token);
             }
         }
         return families;
+    }
+
+
+    /**
+     * The manifest pre-check (A-2): an unknown {@code --define-family} is a usage error naming the
+     * families the corpus publishes — before the store binding and before the engine's three
+     * earlier exits (a Define-XML 1.0 document, a not-well-formed one, an undetectable version),
+     * each of which returns a report without ever selecting rules. Without this, {@code -vx
+     * --define-family PMAD} on a 1.0 document would exit 0 where the closed enum made it exit 2.
+     *
+     * <p>
+     * Falls through to the engine, unchanged, whenever the manifest cannot be consulted: no
+     * directory resolves, the configured one does not exist, or the manifest does not read (an
+     * {@code IOException} or one of the manifest's own refusals). The engine's refusal stays the
+     * backstop for those cases and is mapped to exit 2 like any
+     * {@code DefineRuleSelectionException}. Dropping the unknown name instead would silently narrow
+     * the run.
+     * </p>
+     */
+    private static void precheckDefineFamilies(List<String> aFamilies, @Nullable String aRulesDir)
+    {
+        DefineRulePackageManifest manifest;
+        try
+        {
+            Optional<Path> dir = RuleRepository.resolveRulesDir(aRulesDir,
+                    System.getenv(RuleRepository.ENV_RULES_DIR),
+                    System.getProperty(RuleRepository.SP_RULES_DIR));
+            if (dir.isEmpty())
+            {
+                return;
+            }
+            manifest = DefineRulePackageManifest.load(dir.get());
+        }
+        catch (IOException | IllegalStateException _)
+        {
+            return;
+        }
+        for (String family : aFamilies)
+        {
+            if (manifest.canonicalFamily(family).isEmpty())
+            {
+                throw new UsageException("unknown --define-family \"" + family
+                        + "\"; the Define-XML corpus's packages.json publishes: "
+                        + String.join(", ", manifest.families()));
+            }
+        }
     }
 
 
@@ -2453,9 +2494,12 @@ public final class CdiscValidate
         out.println(
                 "                                   $COREJ_DEFINE_RULES_DIR / -Dcorej.define.rules.dir");
         out.println("                                   / ./rules-define)");
-        out.println("       --define-family <sheet>     REQUIRED for -vx: CDISC and/or PMDA");
         out.println(
-                "                                   (repeatable or comma-separated; no default)");
+                "       --define-family <family>    REQUIRED for -vx: one or more families from the");
+        out.println(
+                "                                   define corpus's packages.json (shipped: CDISC,");
+        out.println(
+                "                                   PMDA); repeatable or comma-separated; no default");
         out.println("       --define-rules-file <file>  extra Define-XML rule PACKAGE for -vx");
         out.println("                                   (repeatable; generated JSON, not YAML)");
         out.println();
@@ -2805,10 +2849,12 @@ public final class CdiscValidate
         List<String> defineRulesFiles = new ArrayList<>();
 
         /**
-         * Which Define-XML rule sheets to validate against. Repeatable and MANDATORY for -vx:
-         * before 2026-09-01 an unspecified selection silently meant "every rule of both sheets",
-         * which is a choice, not the absence of one. The version half is taken from the document
-         * (override with -dv), so this is the only part the user must state.
+         * Which Define-XML rule families to validate against: the names the define corpus's
+         * {@code packages.json} publishes (the shipped corpus: CDISC, PMDA), matched ignoring case.
+         * Repeatable and MANDATORY for -vx: before 2026-09-01 an unspecified selection silently
+         * meant "every rule of both sheets", which is a choice, not the absence of one. The version
+         * half is taken from the document (override with -dv), so this is the only part the user
+         * must state.
          */
         @Option(names = "--define-family", split = ",")
         List<String> defineFamilies = new ArrayList<>();
@@ -3409,9 +3455,10 @@ public final class CdiscValidate
             if (a.validateXml && a.remote == null && a.defineFamilies.isEmpty())
             {
                 throw new UsageException("-vx / --validate-xml requires --define-family: name the"
-                        + " Define-XML rule sheet(s) to validate against (CDISC and/or PMDA)."
-                        + " There is deliberately no default — running every sheet is a choice,"
-                        + " and it used to be made silently.");
+                        + " Define-XML rule family(ies) to validate against, from the families the"
+                        + " define corpus's packages.json publishes (the shipped corpus: CDISC,"
+                        + " PMDA). There is deliberately no default — running every family is a"
+                        + " choice, and it used to be made silently.");
             }
             // The allowlist IS the registry: a format is supported exactly when a writer module on
             // the classpath registered it (Fix #224). Nothing here is hard-coded, so adding a

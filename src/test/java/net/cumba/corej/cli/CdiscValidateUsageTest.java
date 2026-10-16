@@ -41,8 +41,9 @@ class CdiscValidateUsageTest
             "per-sheet row cap for xlsx", "-vx, --validate-xml [y|n]",
             "also run Define-XML conformance on -dxp,",
             "writing <output-base>.define.json (local mode)", "--define-rules-dir <dir>",
-            "--define-family <sheet>", "REQUIRED for -vx: CDISC and/or PMDA",
-            "--define-rules-file <file>", "Optional:", "-mp, --metadata-products <p>[,<p>..]",
+            "--define-family <family>", "REQUIRED for -vx: one or more families from the",
+            "define corpus's packages.json (shipped: CDISC,", "--define-rules-file <file>",
+            "Optional:", "-mp, --metadata-products <p>[,<p>..]",
             "ordered CDISC Library products consulted", "-uc, --use-case <uc>",
             "the run's use case, one code", "--define-first",
             "prefer declared define.xml class/subclass",
@@ -109,8 +110,9 @@ class CdiscValidateUsageTest
             "per-sheet row cap for xlsx", "-vx, --validate-xml [y|n]",
             "also run Define-XML conformance on -dxp,",
             "writing <output-base>.define.json (local mode)", "--define-rules-dir <dir>",
-            "--define-family <sheet>", "REQUIRED for -vx: CDISC and/or PMDA",
-            "--define-rules-file <file>", "Optional:", "-mp, --metadata-products <p>[,<p>..]",
+            "--define-family <family>", "REQUIRED for -vx: one or more families from the",
+            "define corpus's packages.json (shipped: CDISC,", "--define-rules-file <file>",
+            "Optional:", "-mp, --metadata-products <p>[,<p>..]",
             "ordered CDISC Library products consulted", "-uc, --use-case <uc>",
             "the run's use case, one code", "--define-first",
             "prefer declared define.xml class/subclass",
@@ -234,7 +236,10 @@ class CdiscValidateUsageTest
         // 158 since its B-T review fold: --set-default says it also rebinds to a version already
         // in the store — the deliberate act; the dictionary manager's "newly installed" box no
         // longer moves the selection on a re-install (DF19; 2 lines -> 3).
-        assertEquals(158, lineCount, "help banner line count changed: " + lineCount);
+        // 159 since PLAN-define-families-from-packages C23: --define-family names the families the
+        // define corpus's packages.json publishes instead of a list compiled into the engine
+        // (2 lines -> 3).
+        assertEquals(159, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();
