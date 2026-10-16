@@ -7,6 +7,7 @@ import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -22,10 +23,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.CoreLibraryAccess;
 import net.cumba.corej.core.metadata.MetadataProductCatalogue;
+import net.cumba.corej.core.metadata.ProductKeyResolver;
 import net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource;
 import net.cumba.corej.core.metadata.pickle.LocalPickleSource;
 import net.cumba.corej.core.metadata.pickle.PickleSource;
-import net.cumba.corej.core.metadata.pickle.ProductKeyResolver;
 import net.cumba.corej.core.metadata.store.StoreFormatException;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.core.metadata.store.seed.PickleStoreSeeder;
@@ -757,6 +758,23 @@ public final class CdiscValidate
     }
 
 
+    /**
+     * {@link Path#of} that answers {@code null} instead of throwing {@link InvalidPathException}
+     * for a string the platform cannot parse ({@code PLAN-bugfix-engine-define} JZ).
+     */
+    private static @Nullable Path parsePath(String aPath)
+    {
+        try
+        {
+            return Path.of(aPath);
+        }
+        catch (InvalidPathException e)
+        {
+            return null;
+        }
+    }
+
+
     /** Uploads a single named file; returns its bare name, or {@code null} if missing/absent. */
     private static @Nullable String uploadNamed(RemoteValidationClient client, String sessionId,
             @Nullable String path, PrintStream err, String label)
@@ -766,10 +784,13 @@ public final class CdiscValidate
         {
             return null;
         }
-        Path p = Path.of(path);
-        if (!Files.exists(p))
+        Path p = parsePath(path);
+        if (p == null || !Files.exists(p))
         {
-            err.println("Error: " + label + " not found: " + p);
+            // PLAN-bugfix-engine-define JZ (confirmation look LOW-8): --remote skips the local
+            // define pre-check, so an unparseable path (a URI string on Windows, a NUL) is caught
+            // here too — the clean message, never Path.of's InvalidPathException stack trace
+            err.println("Error: " + label + " not found: " + (p == null ? path : p));
             return null;
         }
         String filename = p.getFileName().toString();
@@ -1618,12 +1639,17 @@ public final class CdiscValidate
         }
         if (args.defineXmlPath != null)
         {
-            Path dxp = Path.of(args.defineXmlPath);
-            if (!Files.exists(dxp))
+            // PLAN-bugfix-engine-define JZ (T5): a path the platform cannot parse (Path.of throws
+            // InvalidPathException — a jar:file:/… URI string on Windows, a NUL) gets the same
+            // clean
+            // usage error as a missing file, never a stack trace; the service does the same.
+            Path dxp = parsePath(args.defineXmlPath);
+            if (dxp == null || !Files.exists(dxp))
             {
                 // Usage error — file path supplied by user doesn't resolve. Stderr +
                 // non-zero exit so it's visible regardless of log config.
-                err.println("Error: define.xml not found: " + dxp);
+                err.println(
+                        "Error: define.xml not found: " + (dxp == null ? args.defineXmlPath : dxp));
                 return 2;
             }
         }

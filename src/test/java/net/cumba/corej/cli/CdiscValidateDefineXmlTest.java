@@ -610,6 +610,32 @@ class CdiscValidateDefineXmlTest
     }
 
 
+    /**
+     * {@code PLAN-bugfix-engine-define} JZ (T5): a define path the platform cannot parse (a NUL
+     * character here, a {@code jar:file:/…} URI string on Windows) is the same clean usage error as
+     * a missing file — exit 2, "define.xml not found" — never {@code Path.of}'s
+     * {@code InvalidPathException} stack trace.
+     */
+    @Test
+    void anUnparseableDefinePath_isTheCleanNotFoundUsageError() throws Exception
+    {
+        Path data = Files.createDirectory(tempDir.resolve("data-nul"));
+        String unparseable = tempDir.resolve("define").toString() + "\0.xml";
+        Captured cap = new Captured();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-vx", "-d", data.toString(), "-dxp", unparseable, "-o",
+                tempDir.resolve("nul.json").toString(), "--rules-dir", tempDir.toString(),
+                "--define-rules-dir", bundledDefineRules(), "--define-family", "CDISC,PMDA"
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc);
+        String err = cap.errAsString();
+        assertTrue(err.contains("define.xml not found"), err);
+        assertTrue(!err.contains("InvalidPathException"), err);
+    }
+
+
     /** L5 (review round 1): a store NAMED with -ca that does not exist is a usage error. */
     @Test
     void aMissingExplicitStore_isAUsageErrorNamingTheFile() throws Exception
