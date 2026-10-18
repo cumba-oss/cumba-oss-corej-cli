@@ -336,6 +336,17 @@ public final class CdiscValidate
     }
 
 
+    /**
+     * Command-line entry point. Loads {@code /logging.properties} from the classpath when present
+     * (a read failure only prints a warning to stderr), then runs the CLI on {@code System.out} /
+     * {@code System.err} with the production download bindings and terminates the JVM with the
+     * returned exit code.
+     *
+     * @param args
+     *            the command-line options.
+     * @throws Exception
+     *             when the run fails with an exception the CLI does not map to an exit code.
+     */
     public static void main(String[] args) throws Exception
     {
         // The dataviewer's net.cumba.license.LicenseGate call was stripped on copy — Apache 2.0
