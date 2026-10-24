@@ -46,6 +46,9 @@ class CdiscValidateRemoteTest
 
     private volatile String runStatus = "SUCCEEDED";
 
+    /** Statuses served before {@link #runStatus}, one per poll; empty serves {@code runStatus}. */
+    private final ConcurrentLinkedQueue<String> statusSequence = new ConcurrentLinkedQueue<>();
+
     /** The v1 report body the stub serves; a test may swap in a degraded one. */
     private volatile String reportBody = REPORT;
 
@@ -797,6 +800,191 @@ class CdiscValidateRemoteTest
         assertTrue(Files.exists(out));
     }
 
+    // ------------------------------------------------------------------
+    // FL-a: notes, progress, interrupt / transport failure, the -d-less run, sub-directories,
+    // an unparseable define path and a report that is not JSON
+    // ------------------------------------------------------------------
+
+
+    /**
+     * The {@code -ct / -ca} note needs one of the two: none without, and {@code -ca} alone trips
+     * it.
+     */
+    @Test
+    void theCtCaNoteAppearsForCaAlone_andNotWithoutEither(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        RunResult plain = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("plain.json").toString());
+        assertEquals(0, plain.code(), plain.err());
+        assertFalse(plain.err().contains("-ct / -ca are server-side configuration"), plain.err());
+
+        RunResult caOnly = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ca",
+                tmp.resolve("store.zip").toString(), "-o", tmp.resolve("ca.json").toString());
+        assertEquals(0, caOnly.code(), caOnly.err());
+        assertTrue(caOnly.err().contains("-ct / -ca are server-side configuration"), caOnly.err());
+    }
+
+
+    /** Each non-terminal poll logs one progress line; the terminal status logs none. */
+    @Test
+    void progressIsLoggedForEveryNonTerminalPollOnly(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        statusSequence.add("QUEUED");
+        statusSequence.add("RUNNING");
+        java.util.List<String> progress = new java.util.ArrayList<>();
+        RunResult res;
+        try (CliInfoLog log = new CliInfoLog())
+        {
+            res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                    tmp.resolve("o.json").toString());
+            log.lines().stream().filter(l -> l.contains("remote status=")).forEach(progress::add);
+        }
+        assertEquals(0, res.code(), res.err());
+        assertEquals(java.util.List.of("  remote status=QUEUED rulesExecuted=5",
+                "  remote status=RUNNING rulesExecuted=5"), progress);
+    }
+
+
+    /**
+     * An interrupt while the client waits on the server ends the run with exit 2 and a message, and
+     * the thread's interrupt status is restored for the caller.
+     */
+    @Test
+    void anInterruptedRunExitsTwo_andRestoresTheInterruptStatus(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        RunResult res;
+        boolean stillInterrupted;
+        Thread.currentThread().interrupt();
+        try
+        {
+            res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                    tmp.resolve("o.json").toString());
+        }
+        finally
+        {
+            stillInterrupted = Thread.interrupted();
+        }
+        assertEquals(2, res.code(), res.err());
+        assertTrue(res.err().contains("Error: remote validation interrupted."), res.err());
+        assertTrue(stillInterrupted, "the interrupt status must be restored, not swallowed");
+        assertNull(startBody.get(), "no check may be started");
+    }
+
+
+    /** A server that cannot be reached is a transport failure: exit 2 and a message saying so. */
+    @Test
+    void anUnreachableServerIsReportedAsARemoteFailure(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        int closedPort;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0))
+        {
+            closedPort = probe.getLocalPort();
+        }
+
+        RunResult res = runCapturingErr("--remote", "http://localhost:" + closedPort, "-d",
+                data.toString(), "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code(), res.err());
+        assertTrue(res.err().contains("Error: remote validation failed: "), res.err());
+    }
+
+
+    /** A {@code -dxp}-only run uploads the define alone; no {@code -d} is not a failed upload. */
+    @Test
+    void aDefineOnlyRunUploadsTheDefineAndStartsTheCheck(@TempDir Path tmp) throws Exception
+    {
+        Path define = tmp.resolve("define.xml");
+        Files.writeString(define, "<ODM/>");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-dxp", define.toString(), "-o",
+                tmp.resolve("o.json").toString());
+
+        assertEquals(0, res.code(), res.err());
+        assertEquals(1, uploads.get(), "only the define.xml is uploaded");
+        assertTrue(startBody.get().contains("\"defineXmlFilename\":\"define.xml\""),
+                startBody.get());
+    }
+
+
+    /** Without {@code -dxp} the request names no define file at all — not even an empty one. */
+    @Test
+    void noDefineXmlFilenameKeyWithoutADefine(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+
+        assertEquals(0, run("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("o.json").toString()));
+        assertFalse(startBody.get().contains("defineXmlFilename"), startBody.get());
+    }
+
+
+    /**
+     * Sub-directories of {@code -d} and of an {@code -rd} directory are neither uploaded nor named
+     * as validation targets: only regular files are members.
+     */
+    @Test
+    void subdirectoriesAreNeitherUploadedNorNamedAsTargets(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        Files.createDirectory(data.resolve("nested"));
+        Path ref = studyDirNamed(tmp, "refdir", "vs.csv");
+        Files.createDirectory(ref.resolve("archive"));
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-rd",
+                ref.toString(), "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(0, res.code(), res.err());
+        assertEquals(2, uploads.get(), "dm.csv and the reference vs.csv, no directory");
+        assertTrue(startBody.get().contains("\"datasetFilter\":[\"dm.csv\"]"), startBody.get());
+        assertFalse(startBody.get().contains("nested"), startBody.get());
+
+        uploads.set(0);
+        assertEquals(0, run("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("o2.json").toString()));
+        assertEquals(1, uploads.get(), "without -rd too, only the regular file is uploaded");
+    }
+
+
+    /**
+     * A define path the platform cannot parse is reported verbatim — the clean not-found message,
+     * naming what the user typed.
+     */
+    @Test
+    void anUnparseableDefinePathIsReportedVerbatim(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        String unparseable = tmp.resolve("define").toString() + "\0.xml";
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-dxp",
+                unparseable, "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code(), res.err());
+        assertTrue(res.err().contains("Error: define.xml not found: " + unparseable), res.err());
+        assertNull(startBody.get(), "an unusable define path must abort before startCheck");
+    }
+
+
+    /** A report body that is not JSON is still written, and fabricates no run-level note. */
+    @Test
+    void aNonJsonReportIsWrittenAndPrintsNoNote(@TempDir Path tmp) throws Exception
+    {
+        reportBody = "not a JSON report";
+        Path data = studyDir(tmp, "dm.csv");
+        Path out = tmp.resolve("o.json");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                out.toString());
+
+        assertEquals(0, res.code(), res.err());
+        assertEquals("not a JSON report", Files.readString(out));
+        assertFalse(res.err().contains("Dictionary basis:"), res.err());
+        assertFalse(res.err().contains("CT selection:"), res.err());
+    }
+
     /** Stub of the corej REST endpoints the client drives. */
     private final class StubHandler implements HttpHandler
     {
@@ -829,7 +1017,8 @@ class CdiscValidateRemoteTest
             }
             else if ("GET".equals(method) && path.endsWith("/status"))
             {
-                respond(ex, 200, "{\"status\":\"" + runStatus
+                String status = statusSequence.poll();
+                respond(ex, 200, "{\"status\":\"" + (status != null ? status : runStatus)
                         + "\",\"findingCount\":2,\"rulesExecuted\":5,\"message\":\"boom\"}");
             }
             else if ("GET".equals(method) && path.endsWith("/report-v2"))

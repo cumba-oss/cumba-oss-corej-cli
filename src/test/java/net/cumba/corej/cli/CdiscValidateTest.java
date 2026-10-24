@@ -573,6 +573,16 @@ class CdiscValidateTest
         assertTrue(Files.exists(runtime), "runtime CSV must be written");
         String runtimeContent = Files.readString(runtime, StandardCharsets.UTF_8);
         assertTrue(runtimeContent.startsWith("domain,fileName,rowCount,columnCount,coreId,"));
+        // Every rule execution the engine reports becomes one row under the header.
+        assertTrue(runtimeContent.lines().skip(1).anyMatch(l -> l.contains(",CORE-TEST-001,")),
+                runtimeContent);
+        // The per-dataset sibling: header, then one row per validated dataset.
+        Path perDataset = tempDir.resolve("rep.runtime-datasets.csv");
+        assertTrue(Files.exists(perDataset), "per-dataset runtime CSV must be written");
+        List<String> rows = Files.readAllLines(perDataset, StandardCharsets.UTF_8);
+        assertEquals("domain,fileName,runtimeMs,rulesExecuted,findings", rows.get(0));
+        assertTrue(rows.stream().skip(1).anyMatch(l -> l.matches("DM,dm\\.csv,\\d+,\\d+,\\d+")),
+                rows.toString());
     }
 
 
@@ -1460,6 +1470,89 @@ class CdiscValidateTest
         }, cap.out, cap.err);
         assertEquals(2, rc);
         assertTrue(cap.errAsString().contains("define.xml not found"));
+    }
+
+    // ------------------------------------------------------------------
+    // FL-a: process-wide state the run publishes, and restores
+    // ------------------------------------------------------------------
+
+
+    /**
+     * The {@code -ca} store a run publishes into {@code cdisc.metadata.store} is taken back when
+     * the run ends — here one that stops at the data-library pre-check.
+     */
+    @Test
+    void run_thePublishedStoreIsRestoredWhenTheRunEnds() throws Exception
+    {
+        String key = net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory.STORE_PROPERTY;
+        String saved = System.getProperty(key);
+        Path store = Files.writeString(tempDir.resolve("store.zip"), "only its existence is read");
+        try
+        {
+            System.clearProperty(key);
+            Captured cap = capture();
+            int rc = OfflineCli.run(new String[]
+            {
+                    "-ca", store.toString(), "-d", tempDir.resolve("no-such-data").toString()
+            }, cap.out, cap.err);
+
+            assertEquals(2, rc, cap.errAsString());
+            assertTrue(cap.errAsString().contains("Error: data library not found: "),
+                    cap.errAsString());
+            assertEquals(null, System.getProperty(key),
+                    "the run must not leave its -ca behind in the process-wide property");
+        }
+        finally
+        {
+            if (saved == null)
+            {
+                System.clearProperty(key);
+            }
+            else
+            {
+                System.setProperty(key, saved);
+            }
+        }
+    }
+
+
+    /**
+     * {@code --define-first} sets the process-wide preference; a run without it leaves it unset.
+     */
+    @Test
+    void run_defineFirstIsSetOnlyWhenRequested() throws Exception
+    {
+        String key = "corej.defineFirst";
+        String saved = System.getProperty(key);
+        Path missing = tempDir.resolve("no-such-data");
+        try
+        {
+            System.clearProperty(key);
+            Captured plain = capture();
+            assertEquals(2, OfflineCli.run(new String[]
+            {
+                    "-d", missing.toString()
+            }, plain.out, plain.err), plain.errAsString());
+            assertEquals(null, System.getProperty(key), "not requested, not set");
+
+            Captured requested = capture();
+            assertEquals(2, OfflineCli.run(new String[]
+            {
+                    "--define-first", "-d", missing.toString()
+            }, requested.out, requested.err), requested.errAsString());
+            assertEquals("true", System.getProperty(key));
+        }
+        finally
+        {
+            if (saved == null)
+            {
+                System.clearProperty(key);
+            }
+            else
+            {
+                System.setProperty(key, saved);
+            }
+        }
     }
 
     // ---------- fixtures ----------

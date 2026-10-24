@@ -631,7 +631,8 @@ class CdiscValidateDefineXmlTest
 
         assertEquals(2, rc);
         String err = cap.errAsString();
-        assertTrue(err.contains("define.xml not found"), err);
+        assertTrue(err.contains("define.xml not found: " + unparseable),
+                "the message names the path as the user typed it: " + err);
         assertTrue(!err.contains("InvalidPathException"), err);
     }
 
@@ -956,6 +957,153 @@ class CdiscValidateDefineXmlTest
         assertEquals(2, rc, cap.errAsString());
         assertTrue(cap.errAsString().contains("PMAD"), cap.errAsString());
         assertFalse(Files.exists(tempDir.resolve("bad.define.json")));
+    }
+
+    // ------------------------------------------------------------------
+    // FL-a: the submission folder, -dv, a directory as -dxp, and the completion line's category
+    // breakdown
+    // ------------------------------------------------------------------
+
+
+    /**
+     * A site package with one folder-gated rule: the define's {@code FileOID} must name a file in
+     * the submission folder.
+     */
+    private Path folderRulePackage() throws IOException
+    {
+        Path site = tempDir.resolve("folder-site.json");
+        Files.writeString(site, """
+                {
+                  "version" : "2.1",
+                  "rules" : {
+                    "SITE-F001" : {
+                      "Rule_Id" : "SITE-F001", "Rule_Set" : "CDISC", "Element" : "ODM",
+                      "Applicable_Versions" : [ "2.1" ], "Requires" : "folder",
+                      "Plain_Text_Rule" : "t", "Message" : "Referenced File is missing [${value}]",
+                      "Check" : { "kind" : "referenced_file_exists", "attribute" : "FileOID" }
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        return site;
+    }
+
+
+    /**
+     * {@code Requires: folder} rules resolve against the {@code -d} directory when one is given,
+     * and against the define's own folder when not: the same file, present only in the data
+     * directory, is found in the first run and missing in the second.
+     */
+    @Test
+    void validateXml_folderRulesResolveAgainstTheDataDirectoryWhenOneIsGiven() throws Exception
+    {
+        Path defineDir = Files.createDirectory(tempDir.resolve("define-dir"));
+        Path define = Files.copy(fixture(), defineDir.resolve("define.xml"));
+        Path data = Files.createDirectory(tempDir.resolve("data-folder"));
+        Files.writeString(data.resolve("DEF.VLM.E2E"), "referenced by the define's FileOID");
+        String site = folderRulePackage().toString();
+        String rules = defineRules(tempDir);
+
+        runTolerant(new String[]
+        {
+                "-vx", "-d", data.toString(), "-dxp", define.toString(), "-o",
+                tempDir.resolve("with-data.json").toString(), "--rules-dir", tempDir.toString(),
+                "--define-rules-dir", rules, "--define-family", "CDISC", "--define-rules-file", site
+        }, new Captured());
+        JsonNode withData = executionsById(tempDir.resolve("with-data.define.json"))
+                .get("SITE-F001");
+        assertNotNull(withData, "the folder rule must be in the report");
+        assertEquals("EXECUTED", withData.path("status").asText(), withData.toString());
+        assertEquals(0, withData.path("findingCount").asInt(),
+                "the file is in the -d directory, which is the submission folder: " + withData);
+
+        runTolerant(new String[]
+        {
+                "-vx", "-dxp", define.toString(), "-o",
+                tempDir.resolve("define-only.json").toString(), "--rules-dir", tempDir.toString(),
+                "--define-rules-dir", rules, "--define-family", "CDISC", "--define-rules-file", site
+        }, new Captured());
+        JsonNode defineOnly = executionsById(tempDir.resolve("define-only.define.json"))
+                .get("SITE-F001");
+        assertEquals(1, defineOnly.path("findingCount").asInt(),
+                "without -d the define's own folder is used, and it lacks the file: " + defineOnly);
+    }
+
+
+    /**
+     * {@code -dv 2.0} forces the 2.0 rule package onto a 2.1 document; without it, 2.1 is detected.
+     */
+    @Test
+    void validateXml_defineVersionOverridesTheDetectedVersion() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data-dv"));
+        String rules = defineRules(tempDir);
+
+        runTolerant(new String[]
+        {
+                "-vx", "-d", emptyData.toString(), "-dxp", fixture().toString(), "-dv", "2-0", "-o",
+                tempDir.resolve("forced.json").toString(), "--rules-dir", tempDir.toString(),
+                "--define-rules-dir", rules, "--define-family", "CDISC"
+        }, new Captured());
+        runTolerant(new String[]
+        {
+                "-vx", "-d", emptyData.toString(), "-dxp", fixture().toString(), "-o",
+                tempDir.resolve("detected.json").toString(), "--rules-dir", tempDir.toString(),
+                "--define-rules-dir", rules, "--define-family", "CDISC"
+        }, new Captured());
+
+        assertEquals("2.0", MAPPER.readTree(tempDir.resolve("forced.define.json").toFile())
+                .path("defineVersion").asText());
+        assertEquals("2.1", MAPPER.readTree(tempDir.resolve("detected.define.json").toFile())
+                .path("defineVersion").asText());
+    }
+
+
+    /** A directory given as {@code -dxp} is a usage error that says it is a directory. */
+    @Test
+    void validateXml_aDirectoryAsDefineXml_isAUsageErrorSayingSo() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data-dir-dxp"));
+        Path notAFile = Files.createDirectory(tempDir.resolve("define-folder"));
+        Captured cap = new Captured();
+
+        int rc = OfflineCli.run(new String[]
+        {
+                "-vx", "-d", emptyData.toString(), "-dxp", notAFile.toString(), "-o",
+                tempDir.resolve("dir.json").toString(), "--define-rules-dir", defineRules(tempDir),
+                "--define-family", "CDISC"
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc, cap.errAsString());
+        assertTrue(
+                cap.errAsString()
+                        .contains("cannot read the define.xml given by -dxp: "
+                                + notAFile.toAbsolutePath() + " (that is a directory)"),
+                cap.errAsString());
+    }
+
+
+    /** The completion line breaks the findings down by category, one {@code NAME=count} each. */
+    @Test
+    void validateXml_theCompletionLineCountsTheFindingsPerCategory() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data-log"));
+        List<String> completion;
+        try (CliInfoLog log = new CliInfoLog())
+        {
+            runTolerant(new String[]
+            {
+                    "-vx", "-d", emptyData.toString(), "-dxp", fixture().toString(), "-o",
+                    tempDir.resolve("log.json").toString(), "--rules-dir", tempDir.toString(),
+                    "--define-rules-dir", defineRules(tempDir), "--define-family", "CDISC",
+                    "--define-rules-file", sitePackage("CDISC").toString()
+            }, new Captured());
+            completion = log.lines().stream().filter(l -> l.startsWith("Define-XML conformance ("))
+                    .toList();
+        }
+        assertEquals(1, completion.size(), completion.toString());
+        assertTrue(completion.get(0).contains("CDISC=1")
+                && completion.get(0).contains("SPECIFICATION=1"), completion.get(0));
     }
 
 

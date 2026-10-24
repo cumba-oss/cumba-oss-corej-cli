@@ -898,6 +898,115 @@ class CdiscValidateInstallDictionariesTest
                 "the scan went on past the unreadable files: " + warnings);
     }
 
+    // ------------------------------------------------------------------
+    // FL-a: the two skip reasons, a gzipped document, the provenance and stale-format lines, a
+    // store root that cannot be created, and the CWD default target
+    // ------------------------------------------------------------------
+
+
+    /**
+     * A bare licensed type and bare LOINC are skipped with DIFFERENT reasons: LOINC names its free
+     * account, the licensed types name the user's own licence.
+     */
+    @Test
+    void aBareLicensedTypeAndBareLoincAreSkippedEachWithItsOwnReason() throws Exception
+    {
+        Run run = invoke("--install-dictionaries", "--dictionaries-dir", store().toString(),
+                "--meddra", "--loinc");
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertTrue(run.err().contains("skipped: meddra: no local distribution path given — "
+                + "this dictionary is supplied under your own licence; pass --meddra <dir>"),
+                run.err());
+        assertTrue(run.err().contains("skipped: loinc: no local distribution path given — "
+                + "downloading LOINC needs a free loinc.org account"), run.err());
+    }
+
+
+    /**
+     * A large document is written gzipped, and the post-install check accepts the {@code .json.gz}
+     * file as the installed document; the provenance file is named.
+     */
+    @Test
+    void aGzippedDocumentCountsAsInstalled() throws Exception
+    {
+        Path raw = Files.createDirectories(tempDir.resolve("raw-large"));
+        StringBuilder records = new StringBuilder("UNII\tDISPLAY_NAME\tMF\tINCHIKEY\n");
+        for (int i = 0; i < 30_000; i++)
+        {
+            records.append(String.format(Locale.ROOT,
+                    "U%09d\tSYNTHETIC SUBSTANCE WITH A LONG DISPLAY NAME %d\tC%dH%dO4\t\n", i, i, i,
+                    i));
+        }
+        Files.writeString(raw.resolve("UNII_Records_4Aug2026.txt"), records,
+                StandardCharsets.UTF_8);
+
+        Run run = invoke("--install-dictionaries", "--dictionaries-dir", store().toString(),
+                "--unii", raw.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        Path version = store().resolve("unii").resolve("4Aug2026");
+        assertTrue(Files.isRegularFile(version.resolve("unii.json.gz")),
+                "a large document is written gzipped");
+        assertFalse(Files.exists(version.resolve("unii.json")));
+        assertFalse(run.err().contains("was reported installed but no dictionary file exists"),
+                run.err());
+        assertTrue(run.err().contains("  provenance: " + store().resolve("SOURCES.md")), run.err());
+    }
+
+
+    /** A MedDRA version still in house format 1 is named on a warning line after the install. */
+    @Test
+    void anInstallNamesAnOlderHouseFormatAlreadyInTheStore() throws Exception
+    {
+        writeHouse(store(), "meddra", "26.0", "{\"type\":\"meddra\",\"levels\":{}}");
+
+        Run run = invoke("--install-dictionaries", "--dictionaries-dir", store().toString(),
+                "--unii", uniiRawDir("4Aug2026").toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertTrue(run.err().contains("  warning: meddra 26.0 is house format 1"), run.err());
+    }
+
+
+    /**
+     * A store root that cannot be created fails the whole install with exit 1 and one error line —
+     * there is nothing partial to summarise.
+     */
+    @Test
+    void aStoreRootThatCannotBeCreatedFailsTheInstall() throws Exception
+    {
+        Path blocker = Files.writeString(tempDir.resolve("a-file"), "x");
+
+        Run run = invoke("--install-dictionaries", "--dictionaries-dir",
+                blocker.resolve("store").toString(), "--unii", uniiRawDir("4Aug2026").toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().startsWith("Error: dictionary install failed: "), run.err());
+        assertFalse(run.err().contains("Dictionaries installed into"), run.err());
+    }
+
+
+    /**
+     * With no flag, no environment variable and no system property the target is the CWD-relative
+     * default; a dry run names it and writes nothing there.
+     */
+    @Test
+    void withNothingConfiguredADryRunTargetsTheWorkingDirectoryDefault() throws Exception
+    {
+        Run run = invoke("--install-dictionaries", "--dry-run", "--unii",
+                uniiRawDir("4Aug2026").toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertTrue(
+                run.err()
+                        .contains("Dictionary install (dry run) into "
+                                + Path.of(DictionaryDirectoryResolver.DEFAULT_DIR) + ": "),
+                run.err());
+        assertFalse(Files.exists(Path.of(DictionaryDirectoryResolver.DEFAULT_DIR)),
+                "a dry run writes nothing, not even the default directory");
+    }
+
 
     private static void writeHouse(Path aStore, String aType, String aVersion, String aJson)
         throws IOException

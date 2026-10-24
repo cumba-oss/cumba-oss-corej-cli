@@ -896,4 +896,397 @@ class CdiscValidateHelpersTest
                         .contains("Usage: CdiscValidate [options]"),
                 "the usage banner is written to the out stream");
     }
+
+    // ------------------------------------------------------------------
+    // FL-a: first-character CSV quoting, the runtime-report stem, the -dv / --define-family
+    // normalisation, the store publication and seed-target precedence, the writer properties and
+    // the parse-time switches
+    // ------------------------------------------------------------------
+
+
+    /** A quote-forcing character forces quoting at index 0 too, not only inside the value. */
+    @Test
+    void appendCsv_aQuoteForcingCharacterInFirstPosition_isQuoted() throws Exception
+    {
+        for (String value : List.of(",a", "\"a", "\na", "\ra"))
+        {
+            StringBuilder sb = new StringBuilder();
+            appendCsv(sb, value);
+            assertEquals("\"" + value.replace("\"", "\"\"") + "\"", sb.toString(),
+                    "a leading special character must still force quoting: " + value);
+        }
+    }
+
+
+    /**
+     * The runtime CSV is named after the report's stem; a dot that only opens the name (a hidden
+     * file) is part of the stem, not an extension separator.
+     */
+    @Test
+    void resolveRuntimeReportPath_aLeadingDotIsPartOfTheStem() throws Exception
+    {
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        Path dir = Path.of("out").toAbsolutePath();
+        assertEquals(dir.resolve(".report.runtime.csv"),
+                resolveRuntimeReportPath(a, dir.resolve(".report")));
+        assertEquals(dir.resolve("study.runtime.csv"),
+                resolveRuntimeReportPath(a, dir.resolve("study.json")));
+    }
+
+
+    /**
+     * {@code -dv}: both spellings of 2.0 and 2.1 are accepted and normalised, absent stays absent,
+     * and anything else is a usage error rather than a silent fallback to auto-detection.
+     */
+    @Test
+    void normalizeDefineVersion_acceptsTheTwoVersionsInEitherSpellingAndNothingElse()
+        throws Exception
+    {
+        assertEquals("2.0", normalizeDefineVersion("2.0"));
+        assertEquals("2.1", normalizeDefineVersion("2.1"));
+        assertEquals("2.1", normalizeDefineVersion(" 2-1 "));
+        assertNull(normalizeDefineVersion(null), "absent stays absent");
+        assertNull(normalizeDefineVersion("  "), "a blank value is absent, not a version");
+        java.lang.reflect.InvocationTargetException e = assertThrows(
+                java.lang.reflect.InvocationTargetException.class,
+                () -> normalizeDefineVersion("3.0"));
+        assertTrue(e.getCause() instanceof CdiscValidate.UsageException, e.getCause().toString());
+        assertTrue(e.getCause().getMessage().contains("got \"3.0\""), e.getCause().getMessage());
+    }
+
+
+    /** {@code --define-family} values are trimmed, blanks dropped, and repeats folded by case. */
+    @Test
+    void parseDefineFamilies_dropsBlanksAndKeepsTheFirstSpellingOfACaseInsensitiveRepeat()
+        throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("parseDefineFamilies", List.class);
+        m.setAccessible(true);
+        assertEquals(List.of("CDISC", "PMDA"),
+                m.invoke(null, List.of(" CDISC", "cdisc", "", " ", "PMDA ", "Pmda")));
+    }
+
+
+    /** The remedy names the right repair for a store written by a newer and by an older build. */
+    @Test
+    void storeRemedy_namesAnUpgradeForANewerStoreAndAReSeedForAnOlderOne()
+    {
+        assertEquals(" Upgrade this tool, or replace the store with --seed-cache --seed-overwrite.",
+                CdiscValidate
+                        .storeRemedy(new net.cumba.corej.core.metadata.store.StoreFormatException(
+                                Path.of("new.zip"), 9, 5)));
+        assertTrue(
+                CdiscValidate
+                        .storeRemedy(new net.cumba.corej.core.metadata.store.StoreFormatException(
+                                Path.of("old.zip"), 3, 5))
+                        .startsWith(" Re-seed it with --seed-cache"));
+    }
+
+
+    /**
+     * {@code -mr} reaches exactly the writer that declares {@code maxRowsPerSheet} (XLSX), as the
+     * declared property; without {@code -mr}, and for a writer declaring no such property, nothing.
+     */
+    @Test
+    void writerProperties_carryTheRowCapOnlyToAWriterThatDeclaresIt() throws Exception
+    {
+        net.cumba.corej.core.report.ReportFormat xlsx = net.cumba.corej.core.report.ServiceReportManager
+                .getInstance().findReportFormat("xlsx");
+        net.cumba.corej.core.report.ReportFormat json = net.cumba.corej.core.report.ServiceReportManager
+                .getInstance().findReportFormat("json");
+        assertNotNull(xlsx, "the XLSX writer is on the test classpath");
+        assertNotNull(json, "the JSON writer is on the test classpath");
+
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        assertEquals(Map.of(), writerProperties(xlsx, a), "no -mr, no writer property");
+
+        a.maxReportRows = 5;
+        Map<net.cumba.datatable.io.Property, String> properties = writerProperties(xlsx, a);
+        assertEquals(1, properties.size(), properties.toString());
+        Map.Entry<net.cumba.datatable.io.Property, String> only = properties.entrySet().iterator()
+                .next();
+        assertEquals("maxRowsPerSheet", only.getKey().name());
+        assertEquals("5", only.getValue());
+        assertEquals(Map.of(), writerProperties(json, a),
+                "a writer that declares no row cap gets no property");
+    }
+
+
+    /** {@code -sl} reaches the run's params; without it the params carry no threshold. */
+    @Test
+    void toParams_carriesTheSeverityThresholdOnlyWhenGiven() throws Exception
+    {
+        assertEquals(net.cumba.datatable.report.Severity.ERROR,
+                toParams(parse("-d", "/tmp", "-sl", "Error")).severityThreshold());
+        assertNull(toParams(parse("-d", "/tmp")).severityThreshold());
+    }
+
+
+    /** Every installer input lands under its own type, in the fixed install order. */
+    @Test
+    void installerInputs_mapsEveryOptionToItsTypeInInstallOrder()
+    {
+        CdiscValidate.Args a = parse("--install-dictionaries", "--meddra", "m", "--whodrug", "w",
+                "--loinc", "l", "--medrt", "r", "--unii", "u", "--snomed", "s", "--neoplasm", "n");
+        assertEquals(
+                List.of("meddra=m", "whodrug=w", "loinc=l", "medrt=r", "unii=u", "snomed=s",
+                        "neoplasm=n"),
+                a.installerInputs().entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
+                        .toList());
+    }
+
+
+    /** Every falsey {@code -vx} token switches the conformance run off. */
+    @Test
+    void validateXml_aFalseyValueDisablesIt()
+    {
+        for (String falsey : List.of("n", "no", "false", "0", "f", " N "))
+        {
+            assertFalse(parse("-d", "/tmp", "-dxp", "define.xml", "-vx", falsey).validateXml,
+                    "-vx " + falsey + " must disable the conformance run");
+        }
+        assertTrue(parse("-d", "/tmp", "-dxp", "define.xml", "-vx", "y", "--define-family",
+                "CDISC").validateXml);
+    }
+
+
+    /** A picocli conversion error keeps picocli's own message, which names option and value. */
+    @Test
+    void argsParse_aConversionErrorKeepsTheMessageNamingTheOption()
+    {
+        CdiscValidate.UsageException e = assertThrows(CdiscValidate.UsageException.class,
+                () -> parse("-d", "/tmp", "-mr", "lots"));
+        assertTrue(e.getMessage().contains("--max-report-rows") && e.getMessage().contains("lots"),
+                e.getMessage());
+    }
+
+
+    /**
+     * The version-select options are noted as ignored in a maintenance mode (seeding here) and are
+     * NOT noted in a validate run, where they select the dictionary version.
+     */
+    @Test
+    void versionSelectOptions_areNotedIgnoredWhenSeeding_butNotInAValidateRun()
+    {
+        java.io.ByteArrayOutputStream seedErr = new java.io.ByteArrayOutputStream();
+        CdiscValidate.Args.parse(new String[]
+        {
+                "--seed-cache-from-dir", "pkl", "--meddra-version", "27.0"
+        }, new java.io.PrintStream(seedErr, true, java.nio.charset.StandardCharsets.UTF_8));
+        String seeding = seedErr.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(seeding.contains("Note: ignoring unsupported options: --meddra-version"),
+                seeding);
+
+        java.io.ByteArrayOutputStream runErr = new java.io.ByteArrayOutputStream();
+        CdiscValidate.Args.parse(new String[]
+        {
+                "-d", "/tmp", "--meddra-version", "27.0"
+        }, new java.io.PrintStream(runErr, true, java.nio.charset.StandardCharsets.UTF_8));
+        String validating = runErr.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(validating.contains("ignoring unsupported options"), validating);
+    }
+
+
+    /**
+     * An explicit {@code -ca} is published as an absolute path and the restore action clears it
+     * again; a blank {@code -ca} is no store, so with nothing configured and no app-default store
+     * nothing is published.
+     */
+    @Test
+    void applyMetadataStoreConfiguration_publishesAnExplicitStoreAndRestores(
+            @org.junit.jupiter.api.io.TempDir Path dir)
+        throws Exception
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
+                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
+                "an ambient CDISC_METADATA_STORE is a configured store");
+        String savedStore = System.getProperty(STORE_PROPERTY);
+        String savedHome = System.getProperty("user.home");
+        try
+        {
+            System.setProperty("user.home", dir.resolve("home").toString());
+            System.clearProperty(STORE_PROPERTY);
+
+            Runnable restore = applyMetadataStoreConfiguration("named.zip");
+            assertEquals(Path.of("named.zip").toAbsolutePath().toString(),
+                    System.getProperty(STORE_PROPERTY));
+            restore.run();
+            assertNull(System.getProperty(STORE_PROPERTY), "the restore clears what it set");
+
+            Runnable none = applyMetadataStoreConfiguration("  ");
+            assertNull(System.getProperty(STORE_PROPERTY), "a blank -ca names no store");
+            none.run();
+            assertNull(System.getProperty(STORE_PROPERTY));
+        }
+        finally
+        {
+            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_PROPERTY, savedStore);
+        }
+    }
+
+
+    /**
+     * Without {@code -ca}, the app-default store is published only when it exists AND nothing is
+     * configured — a configured store is never overridden.
+     */
+    @Test
+    void applyMetadataStoreConfiguration_publishesTheAppDefaultOnlyWhenItExistsAndNothingIsConfigured(
+            @org.junit.jupiter.api.io.TempDir Path dir)
+        throws Exception
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
+                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
+                "an ambient CDISC_METADATA_STORE is a configured store");
+        String savedStore = System.getProperty(STORE_PROPERTY);
+        String savedHome = System.getProperty("user.home");
+        try
+        {
+            Path home = dir.resolve("home");
+            System.setProperty("user.home", home.toString());
+            System.clearProperty(STORE_PROPERTY);
+
+            Runnable absent = applyMetadataStoreConfiguration(null);
+            assertNull(System.getProperty(STORE_PROPERTY),
+                    "no app-default store, nothing to publish");
+            absent.run();
+
+            Path appDefault = Files.createDirectories(home.resolve(".cumbaDataBrowser"))
+                    .resolve("metadata-cache.zip");
+            Files.write(appDefault, new byte[]
+            {
+                    0
+            });
+            Runnable published = applyMetadataStoreConfiguration(null);
+            assertEquals(appDefault.toString(), System.getProperty(STORE_PROPERTY));
+            published.run();
+            assertNull(System.getProperty(STORE_PROPERTY));
+
+            System.setProperty(STORE_PROPERTY, "configured.zip");
+            Runnable untouched = applyMetadataStoreConfiguration(null);
+            assertEquals("configured.zip", System.getProperty(STORE_PROPERTY),
+                    "a configured store is never overridden by the app default");
+            untouched.run();
+            assertEquals("configured.zip", System.getProperty(STORE_PROPERTY));
+        }
+        finally
+        {
+            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_PROPERTY, savedStore);
+        }
+    }
+
+
+    /**
+     * The seed target: {@code -ca} wins, then the configured store, then the app default — which,
+     * being a target to create, is used whether or not it exists.
+     */
+    @Test
+    void resolveSeedTargetStore_caThenTheConfiguredStoreThenTheAppDefault(
+            @org.junit.jupiter.api.io.TempDir Path dir)
+        throws Exception
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
+                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
+                "an ambient CDISC_METADATA_STORE is a configured store");
+        String savedStore = System.getProperty(STORE_PROPERTY);
+        String savedHome = System.getProperty("user.home");
+        try
+        {
+            Path home = dir.resolve("home");
+            System.setProperty("user.home", home.toString());
+            System.clearProperty(STORE_PROPERTY);
+            CdiscValidate.Args a = new CdiscValidate.Args();
+
+            a.cache = "named.zip";
+            assertEquals(Path.of("named.zip").toAbsolutePath(), resolveSeedTargetStore(a));
+            System.setProperty(STORE_PROPERTY, "configured.zip");
+            assertEquals(Path.of("named.zip").toAbsolutePath(), resolveSeedTargetStore(a),
+                    "-ca outranks a configured store");
+
+            a.cache = " ";
+            assertEquals(Path.of("configured.zip").toAbsolutePath(), resolveSeedTargetStore(a),
+                    "a blank -ca names no store");
+            a.cache = null;
+            assertEquals(Path.of("configured.zip").toAbsolutePath(), resolveSeedTargetStore(a));
+
+            System.clearProperty(STORE_PROPERTY);
+            assertEquals(home.resolve(".cumbaDataBrowser").resolve("metadata-cache.zip")
+                    .toAbsolutePath(), resolveSeedTargetStore(a));
+        }
+        finally
+        {
+            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_PROPERTY, savedStore);
+        }
+    }
+
+    private static final String STORE_PROPERTY = net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory.STORE_PROPERTY;
+
+    private static void restoreProperty(String aKey, String aSaved)
+    {
+        if (aSaved == null)
+        {
+            System.clearProperty(aKey);
+        }
+        else
+        {
+            System.setProperty(aKey, aSaved);
+        }
+    }
+
+
+    private static CdiscValidate.Args parse(String... aArgs)
+    {
+        return CdiscValidate.Args.parse(aArgs,
+                new java.io.PrintStream(new java.io.ByteArrayOutputStream(), true,
+                        java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+
+    private static Path resolveRuntimeReportPath(CdiscValidate.Args a, Path outputPath)
+        throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("resolveRuntimeReportPath",
+                CdiscValidate.Args.class, Path.class);
+        m.setAccessible(true);
+        return (Path) m.invoke(null, a, outputPath);
+    }
+
+
+    private static String normalizeDefineVersion(String raw) throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("normalizeDefineVersion", String.class);
+        m.setAccessible(true);
+        return (String) m.invoke(null, raw);
+    }
+
+
+    private static Map<net.cumba.datatable.io.Property, String> writerProperties(
+            net.cumba.corej.core.report.ReportFormat aFormat, CdiscValidate.Args a)
+        throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("writerProperties",
+                net.cumba.corej.core.report.ReportFormat.class, CdiscValidate.Args.class);
+        m.setAccessible(true);
+        return (Map<net.cumba.datatable.io.Property, String>) m.invoke(null, aFormat, a);
+    }
+
+
+    private static Runnable applyMetadataStoreConfiguration(String aExplicitStore) throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("applyMetadataStoreConfiguration",
+                String.class);
+        m.setAccessible(true);
+        return (Runnable) m.invoke(null, aExplicitStore);
+    }
+
+
+    private static Path resolveSeedTargetStore(CdiscValidate.Args a) throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("resolveSeedTargetStore",
+                CdiscValidate.Args.class);
+        m.setAccessible(true);
+        return (Path) m.invoke(null, a);
+    }
 }

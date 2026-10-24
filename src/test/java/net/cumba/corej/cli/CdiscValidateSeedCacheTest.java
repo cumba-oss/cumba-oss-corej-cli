@@ -416,4 +416,210 @@ class CdiscValidateSeedCacheTest
         assertFalse(dry.err().contains("  warning: "), dry.err());
     }
 
+    // ------------------------------------------------------------------
+    // FL-a: the archive source's arguments, the per-entry stderr lines, and the "nothing
+    // seeded" sum when seeded and carried entries are both present
+    // ------------------------------------------------------------------
+
+    /** Records what the CLI asks the archive seam for, and serves a local pickle directory. */
+    private static final class RecordingArchives implements CdiscValidate.PickleArchives
+    {
+
+        private final List<String> calls = new java.util.ArrayList<>();
+
+        private final Path dir;
+
+        RecordingArchives(Path aDir)
+        {
+            dir = aDir;
+        }
+
+
+        @Override
+        public net.cumba.corej.core.metadata.pickle.PickleSource forRepo(String aRepo,
+                @org.jspecify.annotations.Nullable String aRef, String aRepoPath,
+                @org.jspecify.annotations.Nullable String aArchiveUrlTemplate,
+                @org.jspecify.annotations.Nullable Path aWorkDir)
+        {
+            calls.add(aRepo + " | " + aRef + " | " + aRepoPath + " | " + aArchiveUrlTemplate + " | "
+                    + aWorkDir);
+            return new net.cumba.corej.core.metadata.pickle.LocalPickleSource(dir);
+        }
+    }
+
+    private static Run invoke(CdiscValidate.PickleArchives aArchives, String... aArgs)
+        throws Exception
+    {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code;
+        try (PrintStream o = new PrintStream(out, true, StandardCharsets.UTF_8);
+                PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8))
+        {
+            code = CdiscValidate.run(aArgs, o, e, OfflineCli.DENIED, aArchives);
+        }
+        return new Run(code, out.toString(StandardCharsets.UTF_8),
+                err.toString(StandardCharsets.UTF_8));
+    }
+
+
+    /**
+     * A bare {@code --seed-cache} asks the archive seam for the default repository and pickle path,
+     * with no ref, template or work directory; and the source it returns is what gets seeded.
+     */
+    @Test
+    void aBareSeedCacheAsksForTheDefaultRepositoryAndSeedsWhatItServes(@TempDir Path root)
+        throws Exception
+    {
+        RecordingArchives archives = new RecordingArchives(pickleDir(root));
+        Path store = root.resolve("metadata-cache.zip");
+
+        Run run = invoke(archives, "-ca", store.toString(), "--seed-cache");
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertEquals(List
+                .of(net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource.DEFAULT_REPO_URI
+                        + " | null | "
+                        + net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource.DEFAULT_REPO_PATH
+                        + " | null | null"),
+                archives.calls);
+        try (MetadataStore opened = MetadataStore.open(store))
+        {
+            assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages());
+        }
+    }
+
+
+    /** Every explicit archive option reaches the seam as given. */
+    @Test
+    void explicitArchiveOptionsReachTheSeamAsGiven(@TempDir Path root) throws Exception
+    {
+        RecordingArchives archives = new RecordingArchives(pickleDir(root));
+        Path work = root.resolve("work");
+
+        Run run = invoke(archives, "--seed-cache", "https://example.org/rules-engine", "--seed-ref",
+                "v1.2", "--seed-repo-path", "pkl/cache", "--seed-archive-url-template",
+                "https://example.org/{ref}.zip", "--seed-work-dir", work.toString(), "-ca",
+                root.resolve("metadata-cache.zip").toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertEquals(
+                List.of("https://example.org/rules-engine | v1.2 | pkl/cache"
+                        + " | https://example.org/{ref}.zip | " + Path.of(work.toString())),
+                archives.calls);
+    }
+
+
+    /** A CT package the source fails to deliver is named on its own {@code missing:} line. */
+    @Test
+    void aPackageTheSourceFailsToDeliverIsNamedAsMissing(@TempDir Path root) throws Exception
+    {
+        Path pkl = pickleDir(root);
+        Files.writeString(pkl.resolve("sdtmct-2024-09-27.pkl"), "no longer a pickle");
+
+        Run run = invoke("--seed-cache-from-dir", pkl.toString(), "-ca",
+                root.resolve("metadata-cache.zip").toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("\n  missing: sdtmct-2024-09-27"), run.err());
+    }
+
+
+    /** A label ending in a footnote marker is spelled out on a {@code detail:} line. */
+    @Test
+    void aFootnotedLabelIsSpelledOutAsADetailLine(@TempDir Path root) throws Exception
+    {
+        Path pkl = pickleDir(root);
+        Map<String, Object> events = new LinkedHashMap<>();
+        events.put("name", "Events");
+        events.put("label", "Events*");
+        events.put("ordinal", "1");
+        writeStandards(pkl, "sdtmig/3-4", List.of(events));
+
+        Run run = invoke("--seed-cache-from-dir", pkl.toString(), "-ca",
+                root.resolve("metadata-cache.zip").toString());
+
+        assertTrue(run.err().contains("\n  detail: label ends in a footnote marker: "), run.err());
+        assertTrue(run.err().contains("'Events*'"), run.err());
+    }
+
+
+    /**
+     * One product seeded and one carried is not "nothing seeded" — the sum of the two is what
+     * counts, not their difference.
+     */
+    @Test
+    void aSeededAndACarriedProductAreNotNothing(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        Path first = Files.createDirectories(root.resolve("first"));
+        writeStandards(first, "sdtmig/3-4", List.of());
+        assertEquals(0, invoke("--seed-cache-from-dir", first.toString(), "-ca", store.toString())
+                .exitCode());
+
+        Path second = Files.createDirectories(root.resolve("second"));
+        writeStandards(second, "sdtmig/3-3", List.of());
+        Run run = invoke("--seed-cache-from-dir", second.toString(), "-ca", store.toString());
+
+        assertTrue(
+                run.err().contains(
+                        "seeded 1 products (1 carried), 0 CT packages fetched, 0" + " carried"),
+                run.err());
+        assertFalse(run.err().contains("yielded no metadata"), run.err());
+    }
+
+
+    /**
+     * One CT package fetched and one carried is not "nothing seeded" either — and a re-seed that
+     * only adds a package is a clean, zero-exit run.
+     */
+    @Test
+    void aFetchedAndACarriedCtPackageAreNotNothing(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        Path pkl = Files.createDirectories(root.resolve("ct-only"));
+        writeCtPackage(pkl, "sdtmct-2024-09-27");
+        assertEquals(0, invoke("--seed-cache-from-dir", pkl.toString(), "-ca", store.toString())
+                .exitCode());
+
+        writeCtPackage(pkl, "sdtmct-2024-12-20");
+        Run run = invoke("--seed-cache-from-dir", pkl.toString(), "-ca", store.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertTrue(
+                run.err().contains(
+                        "seeded 0 products (0 carried), 1 CT packages fetched, 1" + " carried"),
+                run.err());
+        assertFalse(run.err().contains("yielded no metadata"), run.err());
+    }
+
+
+    /** A {@code standards_details.pkl} holding one IG under {@code key}, with the given classes. */
+    private static void writeStandards(Path aDir, String aKey, List<Map<String, Object>> aClasses)
+        throws IOException
+    {
+        Map<String, Object> self = new LinkedHashMap<>();
+        self.put("href", "/mdr/" + aKey);
+        Map<String, Object> links = new LinkedHashMap<>();
+        links.put("self", self);
+        Map<String, Object> ig = new LinkedHashMap<>();
+        ig.put("_links", links);
+        ig.put("name", "SDTMIG");
+        if (!aClasses.isEmpty())
+        {
+            ig.put("classes", aClasses);
+        }
+        Map<String, Object> standards = new LinkedHashMap<>();
+        standards.put("standards/" + aKey, ig);
+        Files.write(aDir.resolve("standards_details.pkl"), new Pickler().dumps(standards));
+    }
+
+
+    private static void writeCtPackage(Path aDir, String aPackage) throws IOException
+    {
+        Map<String, Object> ct = new LinkedHashMap<>();
+        ct.put("package", aPackage);
+        ct.put("codelists", List.of());
+        Files.write(aDir.resolve(aPackage + ".pkl"), new Pickler().dumps(ct));
+    }
 }
