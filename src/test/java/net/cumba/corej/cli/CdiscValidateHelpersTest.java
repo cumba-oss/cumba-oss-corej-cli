@@ -1097,9 +1097,6 @@ class CdiscValidateHelpersTest
             @org.junit.jupiter.api.io.TempDir Path dir)
         throws Exception
     {
-        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
-                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
-                "an ambient CDISC_METADATA_STORE is a configured store");
         String savedStore = System.getProperty(STORE_PROPERTY);
         String savedHome = System.getProperty("user.home");
         try
@@ -1135,9 +1132,9 @@ class CdiscValidateHelpersTest
             @org.junit.jupiter.api.io.TempDir Path dir)
         throws Exception
     {
-        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
-                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
-                "an ambient CDISC_METADATA_STORE is a configured store");
+        // An ambient CDISC_METADATA_STORE is a configured store, which outranks the tiers this
+        // case pins, and a JVM cannot clear its own environment.
+        assertNull(System.getenv(STORE_ENV), "unset " + STORE_ENV + " before running these tests");
         String savedStore = System.getProperty(STORE_PROPERTY);
         String savedHome = System.getProperty("user.home");
         try
@@ -1186,9 +1183,9 @@ class CdiscValidateHelpersTest
             @org.junit.jupiter.api.io.TempDir Path dir)
         throws Exception
     {
-        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv(
-                net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE) == null,
-                "an ambient CDISC_METADATA_STORE is a configured store");
+        // An ambient CDISC_METADATA_STORE is a configured store, which outranks the tiers this
+        // case pins, and a JVM cannot clear its own environment.
+        assertNull(System.getenv(STORE_ENV), "unset " + STORE_ENV + " before running these tests");
         String savedStore = System.getProperty(STORE_PROPERTY);
         String savedHome = System.getProperty("user.home");
         try
@@ -1220,6 +1217,8 @@ class CdiscValidateHelpersTest
             restoreProperty(STORE_PROPERTY, savedStore);
         }
     }
+
+    private static final String STORE_ENV = net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE;
 
     private static final String STORE_PROPERTY = net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory.STORE_PROPERTY;
 

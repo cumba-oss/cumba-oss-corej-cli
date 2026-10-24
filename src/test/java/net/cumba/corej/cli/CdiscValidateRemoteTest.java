@@ -848,8 +848,9 @@ class CdiscValidateRemoteTest
 
 
     /**
-     * An interrupt while the client waits on the server ends the run with exit 2 and a message, and
-     * the thread's interrupt status is restored for the caller.
+     * An interrupted remote run ends with exit 2 and a message, and the thread's interrupt status
+     * is restored for the caller. The interrupt is set before the run, so it fires at the client's
+     * first HTTP call (session creation) — nothing is uploaded and no check is started.
      */
     @Test
     void anInterruptedRunExitsTwo_andRestoresTheInterruptStatus(@TempDir Path tmp) throws Exception
@@ -871,6 +872,7 @@ class CdiscValidateRemoteTest
         assertTrue(res.err().contains("Error: remote validation interrupted."), res.err());
         assertTrue(stillInterrupted, "the interrupt status must be restored, not swallowed");
         assertNull(startBody.get(), "no check may be started");
+        assertEquals(0, uploads.get(), "nothing may be uploaded");
     }
 
 
