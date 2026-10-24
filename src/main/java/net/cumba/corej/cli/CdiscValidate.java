@@ -646,7 +646,7 @@ public final class CdiscValidate
         ReferenceDataPlan referencePlan = null;
         if (!args.referenceData.isEmpty())
         {
-            referencePlan = planReferenceData(args, err);
+            referencePlan = planReferenceData(args, err, FILES_LIST);
             if (referencePlan == null)
             {
                 return 2;
@@ -888,6 +888,38 @@ public final class CdiscValidate
     {
     }
 
+
+    /**
+     * Lists one directory's entries — the {@code -d} / {@code -rd} listing seam of the remote
+     * reference-data plan (F68). An {@link IOException} while listing a directory that exists is
+     * reachable only by a permission fault, which root CI runners ignore, so a test hands a lister
+     * that throws.
+     */
+    @FunctionalInterface
+    interface DirectoryLister
+    {
+
+        /**
+         * The entries of one directory, in no particular order.
+         *
+         * @param aDir
+         *            the directory.
+         * @return its entries.
+         * @throws IOException
+         *             if the directory cannot be listed.
+         */
+        List<Path> list(Path aDir) throws IOException;
+    }
+
+    /** The production {@link DirectoryLister}: {@link Files#list}, materialised and closed. */
+    static final DirectoryLister FILES_LIST = aDir ->
+    {
+        try (java.util.stream.Stream<Path> entries = Files.list(aDir))
+        {
+            return entries.toList();
+        }
+    };
+
     /**
      * Translates {@code -rd} / {@code --reference-data} into a <b>complement</b>
      * {@code datasetFilter} for {@code --remote} mode.
@@ -920,9 +952,13 @@ public final class CdiscValidate
      *            the parsed arguments; {@code referenceData} is non-empty.
      * @param err
      *            stream for the error / note text.
+     * @param aLister
+     *            lists the {@code -d} / {@code -rd} directories ({@link #FILES_LIST} in
+     *            production).
      * @return the plan, or {@code null} when the translation is impossible (message printed).
      */
-    private static @Nullable ReferenceDataPlan planReferenceData(Args args, PrintStream err)
+    private static @Nullable ReferenceDataPlan planReferenceData(Args args, PrintStream err,
+            DirectoryLister aLister)
     {
         if (args.data != null && !Files.exists(Path.of(args.data)))
         {
@@ -934,7 +970,7 @@ public final class CdiscValidate
         List<String> studyMembers;
         try
         {
-            studyMembers = listStudyMembers(args.data);
+            studyMembers = listStudyMembers(args.data, aLister);
         }
         catch (IOException e)
         {
@@ -960,7 +996,7 @@ public final class CdiscValidate
         List<Path> uploads = new ArrayList<>();
         for (String path : args.referenceData)
         {
-            List<Path> members = referenceMembers(path, err);
+            List<Path> members = referenceMembers(path, err, aLister);
             if (members == null)
             {
                 return null;
@@ -1011,7 +1047,8 @@ public final class CdiscValidate
      *
      * @return the members, or {@code null} when the path is unusable (message printed).
      */
-    private static @Nullable List<Path> referenceMembers(String path, PrintStream err)
+    private static @Nullable List<Path> referenceMembers(String path, PrintStream err,
+            DirectoryLister aLister)
     {
         Path p = Path.of(path);
         if (!Files.exists(p))
@@ -1033,9 +1070,10 @@ public final class CdiscValidate
             return List.of(p);
         }
         List<Path> members = new ArrayList<>();
-        try (var stream = Files.list(p))
+        try
         {
-            for (Path file : stream.filter(Files::isRegularFile).sorted().toList())
+            for (Path file : aLister.list(p).stream().filter(Files::isRegularFile).sorted()
+                    .toList())
             {
                 if (isDefineXml(fileName(file)))
                 {
@@ -1057,7 +1095,8 @@ public final class CdiscValidate
 
 
     /** Lists the bare file names {@link #uploadData} will stage from {@code -d}. */
-    private static List<String> listStudyMembers(@Nullable String data) throws IOException
+    private static List<String> listStudyMembers(@Nullable String data, DirectoryLister aLister)
+        throws IOException
     {
         if (data == null)
         {
@@ -1069,11 +1108,8 @@ public final class CdiscValidate
         {
             return List.of(fileName(p));
         }
-        try (var stream = Files.list(p))
-        {
-            return stream.filter(Files::isRegularFile).sorted().map(CdiscValidate::fileName)
-                    .toList();
-        }
+        return aLister.list(p).stream().filter(Files::isRegularFile).sorted()
+                .map(CdiscValidate::fileName).toList();
     }
 
 

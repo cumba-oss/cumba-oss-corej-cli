@@ -936,6 +936,63 @@ class CdiscValidateHelpersTest
                 resolveRuntimeReportPath(a, dir.resolve("study.final")));
     }
 
+    /** A lister that fails the way a directory without read permission does. */
+    private static final CdiscValidate.DirectoryLister UNLISTABLE = aDir ->
+    {
+        throw new java.nio.file.AccessDeniedException(aDir.toString(), null, "fake: no read");
+    };
+
+    /**
+     * F68 (Wf-P4): a {@code -d} directory that exists but cannot be listed ends the remote
+     * {@code -rd} plan with one error line naming it, before anything is uploaded.
+     */
+    @Test
+    void planReferenceData_anUnlistableDataDirectoryIsAnError(
+            @org.junit.jupiter.api.io.TempDir Path aDir)
+        throws Exception
+    {
+        Path data = Files.createDirectory(aDir.resolve("study"));
+        Path reference = Files.createDirectory(aDir.resolve("reference"));
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        a.data = data.toString();
+        a.referenceData.add(reference.toString());
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+
+        Object plan = planReferenceData(a, err, UNLISTABLE);
+
+        assertNull(plan, "no plan from a -d directory that cannot be listed");
+        assertEquals(
+                "Error: cannot list --data directory " + data + ": " + data + ": fake: no read"
+                        + System.lineSeparator(),
+                err.toString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+
+    /**
+     * F68 (Wf-P4): a {@code -rd} directory that exists but cannot be listed ends the plan with one
+     * error line naming it. The {@code -d} here is a single file, which needs no listing.
+     */
+    @Test
+    void planReferenceData_anUnlistableReferenceDirectoryIsAnError(
+            @org.junit.jupiter.api.io.TempDir Path aDir)
+        throws Exception
+    {
+        Path data = Files.writeString(aDir.resolve("dm.csv"), "USUBJID\n1\n");
+        Path reference = Files.createDirectory(aDir.resolve("reference"));
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        a.data = data.toString();
+        a.referenceData.add(reference.toString());
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+
+        Object plan = planReferenceData(a, err, UNLISTABLE);
+
+        assertNull(plan, "no plan from a -rd directory that cannot be listed");
+        assertEquals(
+                "Error: cannot list reference data directory " + reference + ": " + reference
+                        + ": fake: no read" + System.lineSeparator(),
+                err.toString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
 
     /**
      * {@code -dv}: both spellings of 2.0 and 2.1 are accepted and normalised, absent stays absent,
@@ -1243,6 +1300,22 @@ class CdiscValidateHelpersTest
         return CdiscValidate.Args.parse(aArgs,
                 new java.io.PrintStream(new java.io.ByteArrayOutputStream(), true,
                         java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+
+    private static Object planReferenceData(CdiscValidate.Args a,
+            java.io.ByteArrayOutputStream aErr, CdiscValidate.DirectoryLister aLister)
+        throws Exception
+    {
+        Method m = CdiscValidate.class.getDeclaredMethod("planReferenceData",
+                CdiscValidate.Args.class, java.io.PrintStream.class,
+                CdiscValidate.DirectoryLister.class);
+        m.setAccessible(true);
+        try (java.io.PrintStream err = new java.io.PrintStream(aErr, true,
+                java.nio.charset.StandardCharsets.UTF_8))
+        {
+            return m.invoke(null, a, err, aLister);
+        }
     }
 
 
