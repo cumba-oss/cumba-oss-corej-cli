@@ -919,18 +919,21 @@ class CdiscValidateHelpersTest
 
 
     /**
-     * The runtime CSV is named after the report's stem; a dot that only opens the name (a hidden
-     * file) is part of the stem, not an extension separator.
+     * The runtime CSV is named after the shared output stem, whole: the stem has already lost its
+     * report extension, so no dot in it is an extension separator — neither one that opens the name
+     * (a hidden file) nor one inside it (F62).
      */
     @Test
-    void resolveRuntimeReportPath_aLeadingDotIsPartOfTheStem() throws Exception
+    void resolveRuntimeReportPath_appendsToTheWholeSharedStem() throws Exception
     {
         CdiscValidate.Args a = new CdiscValidate.Args();
         Path dir = Path.of("out").toAbsolutePath();
         assertEquals(dir.resolve(".report.runtime.csv"),
                 resolveRuntimeReportPath(a, dir.resolve(".report")));
         assertEquals(dir.resolve("study.runtime.csv"),
-                resolveRuntimeReportPath(a, dir.resolve("study.json")));
+                resolveRuntimeReportPath(a, dir.resolve("study")));
+        assertEquals(dir.resolve("study.final.runtime.csv"),
+                resolveRuntimeReportPath(a, dir.resolve("study.final")));
     }
 
 
@@ -1243,13 +1246,13 @@ class CdiscValidateHelpersTest
     }
 
 
-    private static Path resolveRuntimeReportPath(CdiscValidate.Args a, Path outputPath)
+    private static Path resolveRuntimeReportPath(CdiscValidate.Args a, Path outputBase)
         throws Exception
     {
         Method m = CdiscValidate.class.getDeclaredMethod("resolveRuntimeReportPath",
                 CdiscValidate.Args.class, Path.class);
         m.setAccessible(true);
-        return (Path) m.invoke(null, a, outputPath);
+        return (Path) m.invoke(null, a, outputBase);
     }
 
 

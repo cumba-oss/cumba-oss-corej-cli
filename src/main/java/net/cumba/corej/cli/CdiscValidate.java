@@ -1701,12 +1701,10 @@ public final class CdiscValidate
             }
         }
 
-        // Representative report path (drives the runtime-report file name, which is derived from
-        // the
-        // shared stem and so is independent of the chosen extension).
-        String primaryExt = outputFormats.contains("json") ? "json" : outputFormats.get(0);
-        Path outputPath = reportPathFor(outputBase, primaryExt);
-        Path runtimePath = resolveRuntimeReportPath(args, outputPath);
+        // The runtime-report file name is derived from the shared output stem itself, so it is
+        // independent of the chosen formats and their extensions: a json-2-only run writes
+        // <base>.runtime.csv, not a name taken from its <base>.v2.json report (F62 / Wf-2).
+        Path runtimePath = resolveRuntimeReportPath(args, outputBase);
         LOGGER.log(System.Logger.Level.INFO, "Writing per-rule runtime report to: {0}",
                 runtimePath);
 
@@ -2379,17 +2377,19 @@ public final class CdiscValidate
     }
 
 
-    private static Path resolveRuntimeReportPath(Args args, Path outputPath)
+    /**
+     * The per-rule runtime CSV: the {@code -rt} override, else {@code <base>.runtime.csv} beside
+     * the reports, where {@code <base>} is the shared output stem of {@link #resolveOutputBase} —
+     * never a report's file name, whose extension depends on the format ({@code json-2} writes
+     * {@code .v2.json}).
+     */
+    private static Path resolveRuntimeReportPath(Args args, Path outputBase)
     {
         if (args.runtimeReport != null)
         {
             return Path.of(args.runtimeReport).toAbsolutePath();
         }
-        Path abs = outputPath.toAbsolutePath();
-        String name = abs.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        String stem = dot > 0 ? name.substring(0, dot) : name;
-        return abs.resolveSibling(stem + ".runtime.csv");
+        return outputBase.resolveSibling(fileName(outputBase) + ".runtime.csv").toAbsolutePath();
     }
 
 

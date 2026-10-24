@@ -1521,6 +1521,54 @@ class CdiscValidateTest
 
 
     /**
+     * F62 (Wf-2): a run that asks for {@code json-2} alone names its runtime CSVs after the shared
+     * stem too — {@code -o rep.json -of json2} writes {@code rep.runtime.csv} and
+     * {@code rep.runtime-datasets.csv}, as the usage text documents ({@code <output>.runtime.csv}),
+     * and never {@code rep.v2.runtime.csv}, a name taken from the {@code .v2.json} report.
+     */
+    @Test
+    void run_endToEnd_runtimeCsvFollowsTheSharedStemForAJson2OnlyRun() throws Exception
+    {
+        Path source = makeSourceFolderWithCsv();
+        Path rulesDir = Files.createDirectory(tempDir.resolve("rules-v2only-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "u1": {
+                      "id": "u1",
+                      "Core": {"Id": "CORE-TEST-STEM"},
+                      "Sensitivity": "Record",
+                      "Check": {"expression": "var_exists(\\"USUBJID\\")"}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+        Path report = tempDir.resolve("rep.json");
+
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", report.toString(), "-of", "json2", "-rp",
+                "sdtmig-3-4", "-mp", "sdtmig/3-4", "--rules-dir", rulesDir.toString()
+        }, cap.out, cap.err);
+
+        assertEquals(0, rc, cap.errAsString());
+        assertTrue(Files.exists(tempDir.resolve("rep.v2.json")), "the v2 report");
+        assertFalse(Files.exists(report), "json-2 alone writes no v1 report");
+        assertTrue(Files.exists(tempDir.resolve("rep.runtime.csv")),
+                "the per-rule runtime CSV is named after the shared stem");
+        assertTrue(Files.exists(tempDir.resolve("rep.runtime-datasets.csv")),
+                "the per-dataset runtime CSV is named after the shared stem");
+        assertFalse(Files.exists(tempDir.resolve("rep.v2.runtime.csv")),
+                "the per-rule runtime CSV name must not follow the json-2 suffix");
+        assertFalse(Files.exists(tempDir.resolve("rep.v2.runtime-datasets.csv")),
+                "the per-dataset runtime CSV name must not follow the json-2 suffix");
+    }
+
+
+    /**
      * The {@code -ca} store a run publishes into {@code cdisc.metadata.store} is taken back when
      * the run ends — here one that stops at the data-library pre-check.
      */
