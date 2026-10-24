@@ -1852,6 +1852,12 @@
             <artifactId>mockito-junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- F69 (FL-P3): the one shared JUL capture, LoggerCapture, replaces the module's local copies. -->
+        <dependency>
+            <groupId>net.cumba</groupId>
+            <artifactId>cumba-oss-datatable-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import net.cumba.datatable.testkit.LoggerCapture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -977,44 +978,11 @@ class CdiscValidateTest
         // The report cannot tell a skipped duplicate from a registered one (a reference dataset
         // is never validated, so DM reports from the primary either way). The skip is observable
         // only through StudyValidationService's INFO line, so collect that logger's INFO output.
-        // The strong local reference also keeps the JUL logger (weakly held by the LogManager)
-        // alive for the whole run.
-        java.util.logging.Logger serviceLog = java.util.logging.Logger
-                .getLogger(net.cumba.corej.core.run.StudyValidationService.class.getName());
-        List<String> serviceInfo = java.util.Collections.synchronizedList(new ArrayList<>());
-        java.util.logging.Handler infoHandler = new java.util.logging.Handler()
-        {
-
-            @Override
-            public void publish(java.util.logging.LogRecord aRecord)
-            {
-                if (aRecord.getLevel().intValue() >= java.util.logging.Level.INFO.intValue())
-                {
-                    serviceInfo.add(java.text.MessageFormat
-                            .format(String.valueOf(aRecord.getMessage()), aRecord.getParameters()));
-                }
-            }
-
-
-            @Override
-            public void flush()
-            {
-                // nothing buffered
-            }
-
-
-            @Override
-            public void close()
-            {
-                // nothing to release
-            }
-        };
-        infoHandler.setLevel(java.util.logging.Level.ALL);
-        java.util.logging.Level previousLevel = serviceLog.getLevel();
-        serviceLog.addHandler(infoHandler);
-        serviceLog.setLevel(java.util.logging.Level.INFO);
+        // The capture holds the JUL logger (weakly held by the LogManager) for the whole run.
+        List<String> serviceInfo;
         int rc;
-        try
+        try (LoggerCapture serviceLog = LoggerCapture
+                .attach(net.cumba.corej.core.run.StudyValidationService.class.getName()))
         {
             // R3: a run must name its rule package. Without -rp this case stopped at the
             // selection guard (exit 2, "No rule package selected") and never reached the path
@@ -1024,11 +992,7 @@ class CdiscValidateTest
                     "-d", source.toString(), "-rd", refLib.toString(), "-o", report.toString(),
                     "-rp", "sdtmig-3-4", "-mp", "sdtmig/3-4", "--rules-dir", rulesDir.toString()
             }, cap.out, cap.err);
-        }
-        finally
-        {
-            serviceLog.removeHandler(infoHandler);
-            serviceLog.setLevel(previousLevel);
+            serviceInfo = infoLines(serviceLog);
         }
 
         assertEquals(0, rc, cap.errAsString());
@@ -1732,4 +1696,18 @@ class CdiscValidateTest
             return errBuf.toString(StandardCharsets.UTF_8);
         }
     }
+
+    /**
+     * The INFO-and-above records of a capture, each formatted with its parameters, in order — what
+     * a user reads on the console.
+     */
+    private static List<String> infoLines(LoggerCapture aLog)
+    {
+        return aLog.records().stream()
+                .filter(r -> r.getLevel().intValue() >= java.util.logging.Level.INFO.intValue())
+                .map(r -> java.text.MessageFormat.format(String.valueOf(r.getMessage()),
+                        r.getParameters()))
+                .toList();
+    }
+
 }

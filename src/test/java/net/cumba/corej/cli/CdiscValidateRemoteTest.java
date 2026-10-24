@@ -16,9 +16,11 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import net.cumba.datatable.testkit.LoggerCapture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -835,11 +837,12 @@ class CdiscValidateRemoteTest
         statusSequence.add("RUNNING");
         java.util.List<String> progress = new java.util.ArrayList<>();
         RunResult res;
-        try (CliInfoLog log = new CliInfoLog())
+        try (LoggerCapture log = LoggerCapture.attach(CdiscValidate.class.getName()))
         {
             res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
                     tmp.resolve("o.json").toString());
-            log.lines().stream().filter(l -> l.contains("remote status=")).forEach(progress::add);
+            infoLines(log).stream().filter(l -> l.contains("remote status="))
+                    .forEach(progress::add);
         }
         assertEquals(0, res.code(), res.err());
         assertEquals(java.util.List.of("  remote status=QUEUED rulesExecuted=5",
@@ -1049,4 +1052,18 @@ class CdiscValidateRemoteTest
             }
         }
     }
+
+    /**
+     * The INFO-and-above records of a capture, each formatted with its parameters, in order — what
+     * a user reads on the console.
+     */
+    private static List<String> infoLines(LoggerCapture aLog)
+    {
+        return aLog.records().stream()
+                .filter(r -> r.getLevel().intValue() >= java.util.logging.Level.INFO.intValue())
+                .map(r -> java.text.MessageFormat.format(String.valueOf(r.getMessage()),
+                        r.getParameters()))
+                .toList();
+    }
+
 }

@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import net.cumba.corej.core.run.CtPresence;
+import net.cumba.datatable.testkit.LoggerCapture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -1089,7 +1090,7 @@ class CdiscValidateDefineXmlTest
     {
         Path emptyData = Files.createDirectory(tempDir.resolve("data-log"));
         List<String> completion;
-        try (CliInfoLog log = new CliInfoLog())
+        try (LoggerCapture log = LoggerCapture.attach(CdiscValidate.class.getName()))
         {
             runTolerant(new String[]
             {
@@ -1098,8 +1099,8 @@ class CdiscValidateDefineXmlTest
                     "--define-rules-dir", defineRules(tempDir), "--define-family", "CDISC",
                     "--define-rules-file", sitePackage("CDISC").toString()
             }, new Captured());
-            completion = log.lines().stream().filter(l -> l.startsWith("Define-XML conformance ("))
-                    .toList();
+            completion = infoLines(log).stream()
+                    .filter(l -> l.startsWith("Define-XML conformance (")).toList();
         }
         assertEquals(1, completion.size(), completion.toString());
         assertTrue(completion.get(0).contains("CDISC=1")
@@ -1149,4 +1150,18 @@ class CdiscValidateDefineXmlTest
             return errBuf.toString(StandardCharsets.UTF_8);
         }
     }
+
+    /**
+     * The INFO-and-above records of a capture, each formatted with its parameters, in order — what
+     * a user reads on the console.
+     */
+    private static List<String> infoLines(LoggerCapture aLog)
+    {
+        return aLog.records().stream()
+                .filter(r -> r.getLevel().intValue() >= java.util.logging.Level.INFO.intValue())
+                .map(r -> java.text.MessageFormat.format(String.valueOf(r.getMessage()),
+                        r.getParameters()))
+                .toList();
+    }
+
 }
