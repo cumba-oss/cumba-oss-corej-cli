@@ -124,6 +124,9 @@ class CdiscValidateMainTest
     void loadLoggingConfiguration_anUnreadableConfigurationIsOneWarningLine()
     {
         ByteArrayOutputStream warnings = new ByteArrayOutputStream();
+        // Ownership passes to loadLoggingConfiguration, which closes it in its own
+        // try-with-resources.
+        @SuppressWarnings("PMD.CloseResource")
         InputStream unreadable = new InputStream()
         {
 

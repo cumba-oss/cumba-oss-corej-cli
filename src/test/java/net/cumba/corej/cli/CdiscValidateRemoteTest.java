@@ -835,7 +835,7 @@ class CdiscValidateRemoteTest
         Path data = studyDir(tmp, "dm.csv");
         statusSequence.add("QUEUED");
         statusSequence.add("RUNNING");
-        java.util.List<String> progress = new java.util.ArrayList<>();
+        List<String> progress = new java.util.ArrayList<>();
         RunResult res;
         try (LoggerCapture log = LoggerCapture.attach(CdiscValidate.class.getName()))
         {
@@ -845,7 +845,7 @@ class CdiscValidateRemoteTest
                     .forEach(progress::add);
         }
         assertEquals(0, res.code(), res.err());
-        assertEquals(java.util.List.of("  remote status=QUEUED rulesExecuted=5",
+        assertEquals(List.of("  remote status=QUEUED rulesExecuted=5",
                 "  remote status=RUNNING rulesExecuted=5"), progress);
     }
 
