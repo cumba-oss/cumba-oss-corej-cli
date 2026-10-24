@@ -1641,13 +1641,9 @@ public final class CdiscValidate
         }
         // The data library / define.xml existence pre-checks stay in the CLI: they own the
         // user-visible "Error: ..." stderr text and the exit-code-2 contract that callers and
-        // tests rely on. The service performs equivalent guards for non-CLI callers.
-        if (args.data == null && args.defineXmlPath == null)
-        {
-            err.println("Error: provide -d / --data (any library: directory, file, or URI) "
-                    + "or -dxp / --define-xml-path (define.xml).");
-            return 2;
-        }
+        // tests rely on. The service performs equivalent guards for non-CLI callers. That one of
+        // -d / -dxp is given at all is Args.parse's check (a usage error), and the maintenance
+        // modes above have returned already, so it is not repeated here (F63 / Wf-3).
         if (args.defineXmlPath != null)
         {
             // PLAN-bugfix-engine-define JZ (T5): a path the platform cannot parse (Path.of throws
