@@ -302,11 +302,40 @@ public final class CdiscValidate
             throws IOException;
     }
 
+
+    /**
+     * How {@code --install-dictionaries} builds its {@link DictionaryInstaller} (F66, a test seam
+     * like {@link DictionaryDownloads}). Production is {@code DictionaryInstaller::new}. A test
+     * hands one that installs somewhere else, so the D3 post-install check meets a report entry
+     * with no file behind it — the collaborator defect that check guards against, which the real
+     * installer never commits.
+     */
+    @FunctionalInterface
+    interface DictionaryInstallers
+    {
+
+        /**
+         * Builds the installer for one {@code --install-dictionaries} run.
+         *
+         * @param aTarget
+         *            the store root the run installs into.
+         * @param aDryRun
+         *            {@code --dry-run}: report, write nothing.
+         * @param aSkipInstalled
+         *            {@code --skip-installed}: leave an installed version alone.
+         * @return the installer.
+         */
+        DictionaryInstaller create(Path aTarget, boolean aDryRun, boolean aSkipInstalled);
+    }
+
     /** The download seam in force for this invocation; never {@code null}. */
     private final DictionaryDownloads downloads;
 
     /** The pickle-archive seam in force for this invocation; never {@code null}. */
     private final PickleArchives archives;
+
+    /** The installer factory in force for this invocation; never {@code null}. */
+    private final DictionaryInstallers installers;
 
     /**
      * The only constructor: every outbound channel this CLI has is supplied by the caller. The
@@ -314,7 +343,9 @@ public final class CdiscValidate
      * up, in {@link #run(String[], PrintStream, PrintStream)}. ⚑ The CDISC Library seam this class
      * used to carry ({@code LibraryAccess}) went with the API-backed Define-XML library provider
      * (PLAN-define-ct-evaluation T1-8 a): the define run reads the metadata store, like the dataset
-     * run, so no channel is left that needs a Library API key at validation time.
+     * run, so no channel is left that needs a Library API key at validation time. The installer
+     * factory is no outbound channel: {@code run} always binds {@code DictionaryInstaller::new},
+     * and only a test hands another ({@link DictionaryInstallers}).
      *
      * <p>
      * ⚠ The no-arg, one-arg and two-arg constructors this class used to carry were deleted in round
@@ -322,10 +353,12 @@ public final class CdiscValidate
      * "Production binding" javadoc described a wiring nothing performed.
      * </p>
      */
-    CdiscValidate(DictionaryDownloads aDownloads, PickleArchives aArchives)
+    CdiscValidate(DictionaryDownloads aDownloads, PickleArchives aArchives,
+            DictionaryInstallers aInstallers)
     {
         downloads = aDownloads;
         archives = aArchives;
+        installers = aInstallers;
     }
 
 
@@ -509,7 +542,8 @@ public final class CdiscValidate
             Runnable restoreStore = applyMetadataStoreConfiguration(parsed.cache);
             try
             {
-                return new CdiscValidate(aDownloads, aArchives).run(parsed, err);
+                return new CdiscValidate(aDownloads, aArchives, DictionaryInstaller::new)
+                        .run(parsed, err);
             }
             finally
             {
@@ -1457,7 +1491,7 @@ public final class CdiscValidate
             {
                 Files.createDirectories(target);
             }
-            DictionaryInstaller installer = new DictionaryInstaller(target, aArgs.dictDryRun,
+            DictionaryInstaller installer = installers.create(target, aArgs.dictDryRun,
                     aArgs.dictSkipInstalled);
             for (Map.Entry<String, String> e : inputs.entrySet())
             {

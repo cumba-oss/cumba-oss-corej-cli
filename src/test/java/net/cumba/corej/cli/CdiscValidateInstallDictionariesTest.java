@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
 import net.cumba.datatable.dictionary.convert.DictionaryDirectoryResolver;
+import net.cumba.datatable.dictionary.convert.DictionaryInstaller;
 import net.cumba.datatable.dictionary.house.DictionaryStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -583,6 +584,46 @@ class CdiscValidateInstallDictionariesTest
                 Files.isRegularFile(
                         store().resolve("unii").resolve("4Aug2026").resolve("unii.json")),
                 "the property-named store must be created and written");
+    }
+
+
+    /**
+     * F66 (Wf-P2), D3's post-install check: a type the installer REPORTS installed while no
+     * dictionary file exists in the target store is an error line and exit 1 — and the summary
+     * still prints. The real installer never does this, so the fake factory builds a real one
+     * pointed at another directory: the report says installed, the CLI's store stays empty.
+     */
+    @Test
+    void anInstallReportedWithNoFileInTheStoreIsAnErrorAndExitsOne() throws Exception
+    {
+        Path elsewhere = tempDir.resolve("elsewhere");
+        CdiscValidate cli = new CdiscValidate(OfflineCli.DENIED, OfflineCli.NO_ARCHIVE,
+                (aTarget, aDryRun, aSkipInstalled) -> new DictionaryInstaller(elsewhere, aDryRun,
+                        aSkipInstalled));
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code;
+        try (PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8))
+        {
+            CdiscValidate.Args args = CdiscValidate.Args.parse(new String[]
+            {
+                    "--install-dictionaries", "--dictionaries-dir", store().toString(), "--unii",
+                    uniiRawDir("4Aug2026").toString()
+            }, e);
+            java.lang.reflect.Method install = CdiscValidate.class.getDeclaredMethod(
+                    "installDictionaries", CdiscValidate.Args.class, PrintStream.class);
+            install.setAccessible(true);
+            code = (int) install.invoke(cli, args, e);
+        }
+        String stderr = err.toString(StandardCharsets.UTF_8);
+
+        assertTrue(
+                Files.isRegularFile(
+                        elsewhere.resolve("unii").resolve("4Aug2026").resolve("unii.json")),
+                "precondition: the fake's installer wrote its document, elsewhere: " + stderr);
+        assertEquals(1, code, stderr);
+        assertTrue(stderr.contains("Error: unii 4Aug2026 was reported installed but no dictionary "
+                + "file exists at " + store().resolve("unii").resolve("4Aug2026")), stderr);
+        assertTrue(stderr.contains("Dictionaries installed into " + store() + ": "), stderr);
     }
 
 
