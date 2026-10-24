@@ -1772,14 +1772,12 @@ public final class CdiscValidate
         for (String format : outputFormats)
         {
             Path path = reportPathFor(outputBase, format);
-            ReportFormat reportFormat = REPORT_MANAGER.findReportFormat(format);
-            if (reportFormat == null)
-            {
-                // Unreachable via parse() (the allowlist is the same registry) but a writer module
-                // could in principle vanish between validation and write.
-                err.println("Error: no report writer registered for --output-format " + format);
-                return 2;
-            }
+            // Never null (F64 / Wf-4): REPORT_MANAGER is a holder singleton whose registry is built
+            // once, Args.parse rejected every -of value it does not know, and the default json
+            // writer is a dependency of this module.
+            ReportFormat reportFormat = java.util.Objects.requireNonNull(
+                    REPORT_MANAGER.findReportFormat(format),
+                    "Args.parse validated the format against the same registry");
             REPORT_MANAGER.writeReport(sections, path, reportFormat,
                     writerProperties(reportFormat, args));
             writtenPaths.add(path);
