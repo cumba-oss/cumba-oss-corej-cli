@@ -568,9 +568,11 @@ class CdiscValidateInstallDictionariesTest
 
 
     /**
-     * D4 fallback: with no {@code --dictionaries-dir}, install mode targets the
-     * {@code corej.dictionariesDir} system property (then the env var, then {@code ./dictionaries})
-     * — resolved as a plain path, since install mode creates its target.
+     * D4 fallback: with no {@code --dictionaries-dir} and no {@code COREJ_DICTIONARIES_DIR},
+     * install mode targets the {@code corej.dictionariesDir} system property (then
+     * {@code ./dictionaries}) — resolved as a plain path, since install mode creates its target.
+     * The env tier, which ranks above the property, is
+     * {@link #theEnvTierRanksBetweenTheFlagAndTheSystemProperty}.
      */
     @Test
     void installFallsBackToTheSystemPropertyTarget() throws Exception
@@ -584,6 +586,44 @@ class CdiscValidateInstallDictionariesTest
                 Files.isRegularFile(
                         store().resolve("unii").resolve("4Aug2026").resolve("unii.json")),
                 "the property-named store must be created and written");
+    }
+
+
+    /**
+     * F67 (Wf-P3), D4's env tier: {@code COREJ_DICTIONARIES_DIR} names the install target when no
+     * {@code --dictionaries-dir} is given, outranks the {@code corej.dictionariesDir} system
+     * property, is outranked by the flag, and a blank value counts as unset. A JVM cannot set its
+     * own environment (and {@link #noAmbientDictionaryStoreMayBeConfigured} requires it unset), so
+     * the lookup is a fake handed to {@code installTargetDir}.
+     */
+    @Test
+    void theEnvTierRanksBetweenTheFlagAndTheSystemProperty() throws Exception
+    {
+        Path fromEnv = tempDir.resolve("from-env");
+        Path fromProperty = tempDir.resolve("from-property");
+        java.util.function.UnaryOperator<String> env = aName -> DictionaryDirectoryResolver.ENV_DIR
+                .equals(aName) ? fromEnv.toString() : null;
+        java.util.function.UnaryOperator<String> blankEnv = aName -> " ";
+        CdiscValidate.Args noFlag = new CdiscValidate.Args();
+        CdiscValidate.Args flag = new CdiscValidate.Args();
+        flag.dictionariesDir = store().toString();
+        System.setProperty(DictionaryDirectoryResolver.SP_DIR, fromProperty.toString());
+
+        assertEquals(fromEnv, installTargetDir(noFlag, env), "the env tier beats the property");
+        assertEquals(store(), installTargetDir(flag, env), "the flag beats the env tier");
+        assertEquals(fromProperty, installTargetDir(noFlag, blankEnv),
+                "a blank env value is unset: the property tier answers");
+    }
+
+
+    private static Path installTargetDir(CdiscValidate.Args aArgs,
+            java.util.function.UnaryOperator<String> aEnv)
+        throws Exception
+    {
+        java.lang.reflect.Method m = CdiscValidate.class.getDeclaredMethod("installTargetDir",
+                CdiscValidate.Args.class, java.util.function.UnaryOperator.class);
+        m.setAccessible(true);
+        return (Path) m.invoke(null, aArgs, aEnv);
     }
 
 

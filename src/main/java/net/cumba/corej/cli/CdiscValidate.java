@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.CoreLibraryAccess;
 import net.cumba.corej.core.metadata.MetadataProductCatalogue;
@@ -1483,7 +1484,7 @@ public final class CdiscValidate
                 inputs.put(type, "");
             }
         }
-        Path target = installTargetDir(aArgs);
+        Path target = installTargetDir(aArgs, System::getenv);
         boolean failed = false;
         try
         {
@@ -1603,14 +1604,22 @@ public final class CdiscValidate
      * {@code corej.dictionariesDir} &gt; {@code ./dictionaries}) — resolved as a plain path, never
      * through {@code DictionaryDirectoryResolver}, whose hard-error-on-missing contract must not
      * apply to a mode that creates its target.
+     *
+     * @param aArgs
+     *            the parsed arguments ({@code --dictionaries-dir}).
+     * @param aEnv
+     *            the environment lookup, {@code System::getenv} in production (F67: a JVM cannot
+     *            set its own environment, so a test hands a fake here, as
+     *            {@code MetadataCacheLocator.configuredStore(UnaryOperator)} does).
+     * @return the store root to install into.
      */
-    private static Path installTargetDir(Args aArgs)
+    private static Path installTargetDir(Args aArgs, UnaryOperator<String> aEnv)
     {
         if (aArgs.dictionariesDir != null && !aArgs.dictionariesDir.isBlank())
         {
             return Path.of(aArgs.dictionariesDir);
         }
-        String env = System.getenv(DictionaryDirectoryResolver.ENV_DIR);
+        String env = aEnv.apply(DictionaryDirectoryResolver.ENV_DIR);
         if (env != null && !env.isBlank())
         {
             return Path.of(env);
