@@ -3,6 +3,7 @@ package net.cumba.corej.cli;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -337,10 +338,8 @@ public final class CdiscValidate
 
 
     /**
-     * Command-line entry point. Loads {@code /logging.properties} from the classpath when present
-     * (a read failure only prints a warning to stderr), then runs the CLI on {@code System.out} /
-     * {@code System.err} with the production download bindings and terminates the JVM with the
-     * returned exit code.
+     * Command-line entry point: {@link #mainExitCode(String[])}, then terminates the JVM with the
+     * exit code it returns.
      *
      * @param args
      *            the command-line options.
@@ -349,14 +348,47 @@ public final class CdiscValidate
      */
     public static void main(String[] args) throws Exception
     {
+        System.exit(mainExitCode(args));
+    }
+
+
+    /**
+     * Everything {@link #main(String[])} does except {@code System.exit} (F65, a test seam: JDK 25
+     * has no in-JVM way to trap an exit). Loads {@code /logging.properties} from the classpath when
+     * present (a read failure only prints a warning to stderr), then runs the CLI on
+     * {@code System.out} / {@code System.err} with the production download bindings.
+     *
+     * @param args
+     *            the command-line options.
+     * @return the process exit code {@link #run(String[], PrintStream, PrintStream)} returns.
+     * @throws Exception
+     *             when the run fails with an exception the CLI does not map to an exit code.
+     */
+    static int mainExitCode(String[] args) throws Exception
+    {
         // The dataviewer's net.cumba.license.LicenseGate call was stripped on copy — Apache 2.0
         // OSS distribution, no license gate.
-        // Fix #58 — load /logging.properties from this module's resources before any logger
-        // fires, so users get readable "LEVEL: message" output on stderr by default. If the
-        // resource is absent (e.g. CdiscValidate run outside its packaged module), JUL's
-        // built-in defaults take over — non-fatal.
-        try (java.io.InputStream in = CdiscValidate.class
-                .getResourceAsStream("/logging.properties"))
+        loadLoggingConfiguration(CdiscValidate.class.getResourceAsStream("/logging.properties"),
+                System.err);
+        return run(args, System.out, System.err);
+    }
+
+
+    /**
+     * Fix #58 — load the CLI's logging configuration before any logger fires, so users get readable
+     * "LEVEL: message" output on stderr by default. If the resource is absent (e.g. CdiscValidate
+     * run outside its packaged module), JUL's built-in defaults take over — non-fatal, and so is a
+     * configuration that cannot be read: one warning line, and the run goes on. Takes the stream,
+     * rather than looking it up, so a test can hand it one that fails.
+     *
+     * @param aConfig
+     *            the configuration to read, closed here; {@code null} when there is none.
+     * @param aErr
+     *            the stream for the warning.
+     */
+    static void loadLoggingConfiguration(@Nullable InputStream aConfig, PrintStream aErr)
+    {
+        try (InputStream in = aConfig)
         {
             if (in != null)
             {
@@ -365,10 +397,8 @@ public final class CdiscValidate
         }
         catch (IOException e)
         {
-            System.err.println("Warning: failed to load logging.properties: " + e.getMessage());
+            aErr.println("Warning: failed to load logging.properties: " + e.getMessage());
         }
-
-        System.exit(run(args, System.out, System.err));
     }
 
 
