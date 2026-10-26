@@ -2124,6 +2124,30 @@ public final class CdiscValidate
 
 
     /**
+     * Whether {@code -o} names a file the reports can be written beside: it has a file name that is
+     * not {@code .} or {@code ..}, and something is left of it once a known report extension is
+     * stripped ({@link #resolveOutputBase}).
+     */
+    static boolean namesAFile(String aOutput)
+    {
+        String name = fileName(Path.of(aOutput).toAbsolutePath());
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name))
+        {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String ext : KNOWN_REPORT_EXTENSIONS)
+        {
+            if (lower.endsWith(ext))
+            {
+                return name.length() > ext.length();
+            }
+        }
+        return true;
+    }
+
+
+    /**
      * The path's file name as a string, or empty for a root path ({@code getFileName() == null}).
      */
     private static String fileName(Path path)
@@ -3452,12 +3476,12 @@ public final class CdiscValidate
             }
 
             // -o names the report file (its stem for every format). A root has no file name, so
-            // "-o /" used to write ".json" and ".runtime.csv" into the working directory, a path
-            // nobody named; refused here, before a local run AND before a remote request.
-            if (a.output != null && !a.output.isBlank()
-                    && Path.of(a.output).toAbsolutePath().getFileName() == null)
+            // "-o /" used to write ".json" and ".runtime.csv" into the working directory; "-o ."
+            // wrote "<cwd>/..json", and "-o out/.json" (an empty stem) "<parent>/out.json" -
+            // paths nobody named. Refused here, before a local run AND before a remote request.
+            if (a.output != null && !a.output.isBlank() && !namesAFile(a.output))
             {
-                throw new UsageException("--output must name a file, not the root " + a.output);
+                throw new UsageException("--output must name a file, not " + a.output);
             }
 
             // A typed -mp that names nothing must not be silently equivalent to omitting it -

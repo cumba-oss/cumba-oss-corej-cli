@@ -879,18 +879,47 @@ class CdiscValidateHelpersTest
     void run_anOutputThatIsARootDirectory_isAUsageError(@org.junit.jupiter.api.io.TempDir Path aDir)
         throws Exception
     {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
         String root = aDir.toAbsolutePath().getRoot().toString();
-        int rc = CdiscValidate.run(new String[]
+        // and its siblings (RB8 review L3): "." and a stem that is only a report extension
+        for (String output : List.of(root, aDir.resolve(".").toString(),
+                aDir.resolve(".json").toString()))
         {
-                "-d", aDir.toString(), "--rules-dir", aDir.toString(), "-o", root
-        }, new java.io.PrintStream(out, true, java.nio.charset.StandardCharsets.UTF_8),
-                new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
-        String stderr = err.toString(java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(2, rc, stderr);
-        assertTrue(stderr.contains("Error: --output must name a file, not the root " + root),
-                stderr);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+            int rc = CdiscValidate.run(new String[]
+            {
+                    "-d", aDir.toString(), "--rules-dir", aDir.toString(), "-o", output
+            }, new java.io.PrintStream(out, true, java.nio.charset.StandardCharsets.UTF_8),
+                    new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
+            String stderr = err.toString(java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(2, rc, output + ": " + stderr);
+            assertTrue(
+                    stderr.contains("Error: --output must name a file") && stderr.contains(output),
+                    output + ": " + stderr);
+        }
+    }
+
+
+    /**
+     * The siblings of {@code -o /} that name no file either (RB8 review L3): {@code .} and
+     * {@code ..} wrote {@code
+     *
+    <dir>
+     * /..json}, and a stem that is only a report extension ({@code out/.json}) wrote
+     * {@code <parent>/out.json}, outside the directory named.
+     */
+    @Test
+    void namesAFile_refusesWhatLeavesNoReportName()
+    {
+        for (String bad : List.of(".", "..", "out/.", "out/.json", "out/.XLSX", "out/.v2.json"))
+        {
+            assertFalse(CdiscValidate.namesAFile(bad), bad);
+        }
+        for (String good : List.of("report", "out/report.json", "r.v2.json", ".hidden",
+                "out/a.json"))
+        {
+            assertTrue(CdiscValidate.namesAFile(good), good);
+        }
     }
 
 
