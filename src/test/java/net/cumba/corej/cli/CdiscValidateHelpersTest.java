@@ -869,6 +869,32 @@ class CdiscValidateHelpersTest
 
 
     /**
+     * {@code -o /} names no file: the output stem of a root has no file name, so the reports were
+     * written as {@code .json} (and {@code .runtime.csv}) into the working directory - a path the
+     * user never named. It is a usage error now, before anything is read or written (the data
+     * directory is empty, so the run without the check stops later at "library contains no
+     * datasets").
+     */
+    @Test
+    void run_anOutputThatIsARootDirectory_isAUsageError(@org.junit.jupiter.api.io.TempDir Path aDir)
+        throws Exception
+    {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        String root = aDir.toAbsolutePath().getRoot().toString();
+        int rc = CdiscValidate.run(new String[]
+        {
+                "-d", aDir.toString(), "--rules-dir", aDir.toString(), "-o", root
+        }, new java.io.PrintStream(out, true, java.nio.charset.StandardCharsets.UTF_8),
+                new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
+        String stderr = err.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(2, rc, stderr);
+        assertTrue(stderr.contains("Error: --output must name a file, not the root " + root),
+                stderr);
+    }
+
+
+    /**
      * The same overload carries {@code -h} through to the usage banner on <em>out</em> and rc 0.
      *
      * <p>

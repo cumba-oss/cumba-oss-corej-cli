@@ -3451,6 +3451,15 @@ public final class CdiscValidate
                         + "Add --install-dictionaries, or drop --dry-run.");
             }
 
+            // -o names the report file (its stem for every format). A root has no file name, so
+            // "-o /" used to write ".json" and ".runtime.csv" into the working directory, a path
+            // nobody named; refused here, before a local run AND before a remote request.
+            if (a.output != null && !a.output.isBlank()
+                    && Path.of(a.output).toAbsolutePath().getFileName() == null)
+            {
+                throw new UsageException("--output must name a file, not the root " + a.output);
+            }
+
             // A typed -mp that names nothing must not be silently equivalent to omitting it -
             // the run would otherwise fall back to the -s/-v-implied product with no message.
             // Blank tokens between commas ("a,,b") are dropped; a declaration left with no
