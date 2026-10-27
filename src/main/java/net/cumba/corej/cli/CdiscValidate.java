@@ -100,7 +100,7 @@ import picocli.CommandLine.ParseResult;
  *
  * Data inputs (one of the following):
  *   -d,  --data &lt;path|URI&gt;                data library — directory, single file
- *                                          (.sas7bdat, .xpt, .xlsx, .rda, .dsj, .parquet, …),
+ *                                          (.sas7bdat, .xpt, .xlsx, .json, .dsjc, .parquet, …),
  *                                          or remote URI (file://, ssh://, …). All members
  *                                          become validation targets. No define.xml search.
  *   -dxp,--define-xml-path &lt;file&gt;         define.xml. With -d: provides metadata enrichment
@@ -2627,7 +2627,7 @@ public final class CdiscValidate
         out.println("Data inputs (one of):");
         out.println("  -d,  --data <path|URI>           data library: directory, single file");
         out.println(
-                "                                   (.sas7bdat, .xpt, .xlsx, .rda, .dsj, .parquet,");
+                "                                   (.sas7bdat, .xpt, .xlsx, .json, .dsjc, .parquet,");
         out.println("                                   …), or URI (file://, ssh://, …)");
         out.println("  -dxp,--define-xml-path <file>    define.xml. With -d: metadata enrichment.");
         out.println("                                   Without -d: acts as the data library too.");

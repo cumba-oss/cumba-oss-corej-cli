@@ -247,7 +247,7 @@ Other options worth knowing (`--help` prints the full banner):
 
 | Option | Meaning |
 |---|---|
-| `-d`, `--data` | data library: a directory, a single file (`.sas7bdat`, `.xpt`, `.xlsx`, `.dsj`, `.parquet`, …) or a URI |
+| `-d`, `--data` | data library: a directory, a single file (`.sas7bdat`, `.xpt`, `.xlsx`, `.json`, `.dsjc`, `.parquet`, …) or a URI |
 | `-dxp`, `--define-xml-path` | define.xml — metadata enrichment with `-d`, or the data library itself without it |
 | `-o`, `--output` | output file (default `CORE-Report-<ts>.json`) |
 | `-of`, `--output-format` | repeatable/comma-separated; the accepted names are enumerated at runtime from the report writers on the classpath (`json`, `json-2`, `xlsx`) |
@@ -450,7 +450,9 @@ entrypoint says so before the run starts and names the directory it searched.
 
 ## What is deliberately not here
 
-- **The rule editor.** Not part of the open-source distribution.
+- **The rule editor.** It has repositories of its own:
+  [`cumba-oss-corej-rule-editor-web`](https://github.com/cumba-oss/cumba-oss-corej-rule-editor-web)
+  and [`cumba-oss-corej-rule-editor-rest`](https://github.com/cumba-oss/cumba-oss-corej-rule-editor-rest).
 
 ## Test data
 
