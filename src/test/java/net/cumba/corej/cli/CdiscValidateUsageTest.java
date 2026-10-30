@@ -1,5 +1,6 @@
 package net.cumba.corej.cli;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,8 +8,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Strong content assertions over {@link CdiscValidate}'s {@code printUsage} output. Each distinct
@@ -94,8 +93,11 @@ class CdiscValidateUsageTest
             "Set CDISC_API_KEY env var or -Dcdisc.library.api.key system property.",
     };
 
-    @ParameterizedTest(name = "usage banner contains [{0}]")
-    @ValueSource(strings =
+    /**
+     * Every line fragment {@code printUsage} writes. If any {@code println} is removed by a mutant,
+     * its fragment vanishes and {@link #helpBanner_containsEveryUsageLine} fails, naming it.
+     */
+    private static final String[] EVERY_USAGE_LINE =
     {
             "Usage: CdiscValidate [options]", "Required:", "-rp, --rules-package <name>",
             "rule package short name, e.g.", "cdisc-sdtmig-3-4 (comma-separated and/or",
@@ -161,12 +163,20 @@ class CdiscValidateUsageTest
             "--remote-token <token>", "Bearer token (-Dcorej.remote.token); wins",
             "over basic auth when both are set", "Authentication (CDISC Library, local mode):",
             "Set CDISC_API_KEY env var or -Dcdisc.library.api.key system property.",
-    })
-    void helpBanner_containsEveryUsageLine(String fragment) throws Exception
+    };
+
+    /**
+     * One test over every fragment, not one invocation per fragment: under Pitest each invocation
+     * rebuilt the same banner for every banner mutant, which made this the costliest unit of the
+     * module. {@code assertAll} still reports each missing fragment by name.
+     */
+    @Test
+    void helpBanner_containsEveryUsageLine() throws Exception
     {
         String usage = helpOutput();
-        assertTrue(usage.contains(fragment),
-                () -> "help banner must contain line fragment: <" + fragment + ">");
+        assertAll(java.util.Arrays.stream(EVERY_USAGE_LINE)
+                .map(fragment -> () -> assertTrue(usage.contains(fragment),
+                        () -> "help banner must contain line fragment: <" + fragment + ">")));
     }
 
 

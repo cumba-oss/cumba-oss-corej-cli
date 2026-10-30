@@ -1208,6 +1208,9 @@ class CdiscValidateTest
 
 
     @Test
+    // A whole engine run that kills no mutant another test does not kill (shown by a cold
+    // per-mutant diff with and without it): it stays a Surefire test and is left out of Pitest.
+    @org.junit.jupiter.api.Tag("pitest-redundant")
     void run_rulesFile_loadsExtraPackage() throws Exception
     {
         // --rules-file points at an explicit JSON; the selection takes the explicit-file

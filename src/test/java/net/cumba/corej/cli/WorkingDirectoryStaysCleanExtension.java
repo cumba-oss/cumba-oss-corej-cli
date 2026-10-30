@@ -245,16 +245,27 @@ final class WorkingDirectoryStaysCleanExtension implements BeforeEachCallback, A
                 .sorted().toList();
     }
 
+    /**
+     * What the CLI appends to an output stem: the report suffixes, the Define-XML report and the
+     * two runtime CSVs. An EMPTY stem leaves exactly these names, and the stem of {@code -o /} is
+     * empty: resolved as a sibling of the root, which has no parent, the name lands in the working
+     * directory. {@code -o /} is refused at parse time, so only a mutant that lifts the refusal
+     * writes them — into a pitest minion's working directory, the module root, where a header-only
+     * {@code .runtime.csv} was once found left behind after a gate run.
+     */
+    private static final Set<String> EMPTY_STEM_OUTPUTS = Set.of(".json", ".v2.json", ".xlsx",
+            ".xls", ".define.json", ".runtime.csv", ".runtime-datasets.csv");
 
     /**
-     * The shapes the CLI generates from its CWD-relative defaults: the dictionary store, and the
+     * The shapes the CLI generates from its CWD-relative defaults: the dictionary store, the
      * timestamped default report stem with every extension the report SPI and the runtime CSVs
-     * append to it.
+     * append to it, and those extensions on an empty stem ({@link #EMPTY_STEM_OUTPUTS}).
      */
     private static boolean isGeneratedByTheCli(String aName)
     {
         String lower = aName.toLowerCase(Locale.ROOT);
-        return "dictionaries".equals(lower) || lower.startsWith("core-report-");
+        return "dictionaries".equals(lower) || lower.startsWith("core-report-")
+                || EMPTY_STEM_OUTPUTS.contains(lower);
     }
 
 

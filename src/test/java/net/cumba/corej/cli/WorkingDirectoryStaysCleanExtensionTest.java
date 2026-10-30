@@ -112,4 +112,20 @@ class WorkingDirectoryStaysCleanExtensionTest
                 WorkingDirectoryStaysCleanExtension.generatedByTheCli(
                         Set.of("pom.xml", "src", "dictionaries", "CORE-Report-x.runtime.csv")));
     }
+
+
+    /**
+     * The names an empty output stem leaves ({@code -o /} with its refusal lifted by a mutant) are
+     * the CLI's own too; a dot file that is not one of them is not.
+     */
+    @Test
+    void theOutputsOfAnEmptyStemAreRecognised()
+    {
+        assertEquals(
+                List.of(".define.json", ".json", ".runtime-datasets.csv", ".runtime.csv",
+                        ".v2.json", ".xls", ".xlsx"),
+                WorkingDirectoryStaysCleanExtension.generatedByTheCli(
+                        Set.of(".json", ".v2.json", ".xlsx", ".xls", ".define.json", ".runtime.csv",
+                                ".runtime-datasets.csv", ".gitignore", ".mvn", "x.runtime.csv")));
+    }
 }

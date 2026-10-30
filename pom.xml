@@ -821,6 +821,16 @@
                                 <excludedTestClasses>${pitest.excludedTestClasses}</excludedTestClasses>
                                 <excludedClasses>${pitest.excludedClasses}</excludedClasses>
                                 <!--
+                                    Test methods tagged pitest-redundant do not run under Pitest.
+                                    A tag goes only on a test that a cold per-mutant diff shows
+                                    kills nothing another test does not kill; Surefire still runs
+                                    it. Here, never on the Surefire plugin: Pitest would import a
+                                    Surefire tag filter for every test.
+                                -->
+                                <excludedGroups>
+                                    <excludedGroup>pitest-redundant</excludedGroup>
+                                </excludedGroups>
+                                <!--
                                     Classes whose calls are never mutated. See the
                                     long note beside the pitest properties above:
                                     this REPLACES pitest's default list, so the six
