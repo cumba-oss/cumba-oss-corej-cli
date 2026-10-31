@@ -23,81 +23,10 @@ class CdiscValidateUsageTest
 
     /**
      * Every distinct text fragment {@code printUsage} writes. If any {@code println} is removed by
-     * a mutant, the corresponding fragment vanishes and the parameterised test below fails.
+     * a mutant, the corresponding fragment vanishes and {@link #helpBanner_containsEveryUsageLine}
+     * fails, naming it.
      */
     private static final String[] USAGE_FRAGMENTS =
-    {
-            "Usage: CdiscValidate [options]", "Required:", "-rp, --rules-package <name>",
-            "rule package short name, e.g.", "cdisc-sdtmig-3-4 (comma-separated and/or",
-            "repeatable)", "Data inputs (one of):", "-d,  --data <path|URI>",
-            "data library: directory, single file",
-            "(.sas7bdat, .xpt, .xlsx, .json, .dsjc, .parquet,", "), or URI (file://, ssh://, …)",
-            "-dxp,--define-xml-path <file>", "define.xml. With -d: metadata enrichment.",
-            "Without -d: acts as the data library too.", "Output:", "-o,  --output <file>",
-            "output file (default CORE-Report-<ts>.json)", "-of, --output-format json|json-2|xlsx",
-            "output format(s); repeatable/comma-separated (default json)",
-            "json-2 = combined-finding report (<base>.v2.json)", "-mr, --max-report-rows <n>",
-            "per-sheet row cap for xlsx", "-vx, --validate-xml [y|n]",
-            "also run Define-XML conformance on -dxp,",
-            "writing <output-base>.define.json (local mode)", "--define-rules-dir <dir>",
-            "--define-family <family>", "REQUIRED for -vx: one or more families from the",
-            "define corpus's packages.json (shipped: CDISC,", "--define-rules-file <file>",
-            "Optional:", "-mp, --metadata-products <p>[,<p>..]",
-            "ordered CDISC Library products consulted", "-uc, --use-case <uc>",
-            "the run's use case, one code", "--define-first",
-            "prefer declared define.xml class/subclass",
-            "-ct, --controlled-terminology-package <pkg>", "CT package id, repeatable",
-            "-dv, --define-version <ver>", "Define-XML version", "-r,  --rules <CORE-id>",
-            "include only matching rule ids (repeatable)", "-er, --exclude-rules <CORE-id>",
-            "exclude matching rule ids (repeatable)", "-sl, --severity-level <level>",
-            "weakest check level evaluated: Reject, Error,",
-            "Warning (default) or Info. Levels below it are",
-            "not evaluated; a rule with no level at or above",
-            "it is SKIPPED, with that reason stated.", "-me, --max-errors-per-rule <n>",
-            "findings materialised per rule, per dataset",
-            "(default 1000, from -Dcorej.maxErrorsPerRule",
-            "then MAX_ERRORS_PER_RULE; 0 = unlimited, a", "negative value is a usage error).",
-            "Extra violations are counted, not listed.",
-            "That default is local; without -me, --remote", "uses the server's configured default.",
-            "-ds, --dataset <name>[,<name>..]", "validate only these library members (others",
-            "become lazy references; repeatable, comma-sep)", "-rd, --reference-data <path>",
-            "extra reference library (dir with define.xml",
-            "or define.xml directly); repeatable. Use to",
-            "provide SDTM data when validating ADaM.", "-t,  --threads <n>",
-            "rule worker threads per dataset (default 1;",
-            "max = available CPU cores; <1 errors out)", "-ca, --cache <file>",
-            "unified metadata store zip (default:", "CDISC_METADATA_STORE / cdisc.metadata.store",
-            "/ ~/.cumbaDataBrowser/metadata-cache.zip)",
-            "Metadata store seeding (runs standalone and exits):", "--seed-cache [<repoUri>]",
-            "rebuild the unified metadata store from", "--seed-cache-from-dir <dir>",
-            "--seed-cache-from-api", "(needs an API key)", "--seed-overwrite",
-            "re-acquire everything, ignoring what the", "store already holds", "--seed-dry-run",
-            "report without touching the store", "External dictionaries:",
-            "--dictionaries-dir <dir>", "installed-dictionary store (default:",
-            "--snomed-version-select <v>", "--install-dictionaries", "--set-default",
-            "--skip-installed", "--dry-run", "Java-only extras:", "--rules-dir <dir>",
-            "rules directory", "--rules-file <file>", "extra rule package file (repeatable)",
-            "--runtime-report <file>", "CSV file for per-(dataset, rule) runtime",
-            "(default: <output>.runtime.csv; columns:", "domain,fileName,rowCount,columnCount,",
-            "coreId,elapsedMs,status,violationCount)", "-h,  --help", "show this help",
-            "Remote mode (run the check on a remote REST service):", "--remote <baseUrl>",
-            "REST service base URL; same effect as", "-Dcorej.remote.url. When set, the local data",
-            "/ define.xml / rules-file / -rd reference", "data are uploaded and the run executes",
-            "server-side; the report is written to -o.", "(-d must be a local path.)",
-            "-rd becomes a datasetFilter complement:", "its members are uploaded but never",
-            "validated. With -ds the filter is", "-ds MINUS -rd — -rd always wins.",
-            "--remote-user <user>", "HTTP Basic user (-Dcorej.remote.user)",
-            "--remote-password <pass>", "HTTP Basic password (-Dcorej.remote.password)",
-            "--remote-token <token>", "Bearer token (-Dcorej.remote.token); wins",
-            "over basic auth when both are set", "Authentication (CDISC Library, local mode):",
-            "Set CDISC_API_KEY env var or -Dcdisc.library.api.key system property.",
-    };
-
-    /**
-     * Every line fragment {@code printUsage} writes. If any {@code println} is removed by a mutant,
-     * its fragment vanishes and {@link #helpBanner_containsEveryUsageLine} fails, naming it.
-     */
-    private static final String[] EVERY_USAGE_LINE =
     {
             "Usage: CdiscValidate [options]", "Required:", "-rp, --rules-package <name>",
             "rule package short name, e.g.", "cdisc-sdtmig-3-4 (comma-separated and/or",
@@ -174,7 +103,7 @@ class CdiscValidateUsageTest
     void helpBanner_containsEveryUsageLine() throws Exception
     {
         String usage = helpOutput();
-        assertAll(java.util.Arrays.stream(EVERY_USAGE_LINE)
+        assertAll(java.util.Arrays.stream(USAGE_FRAGMENTS)
                 .map(fragment -> () -> assertTrue(usage.contains(fragment),
                         () -> "help banner must contain line fragment: <" + fragment + ">")));
     }
