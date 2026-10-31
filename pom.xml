@@ -62,7 +62,7 @@
             never lowered. Never pass -Djacoco.line.coverage on the command
             line: it clobbers the floor with whatever the caller typed.
         -->
-        <jacoco.line.coverage>0.95</jacoco.line.coverage>
+        <jacoco.line.coverage>0.96</jacoco.line.coverage>
 
         <!-- failOnWarning is bound to a property so a CLI -D can flip it during lint sweeps -->
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
@@ -344,8 +344,8 @@
         <pitest.coverage.threshold>0</pitest.coverage.threshold>
         <pitest.test.strength.threshold>0</pitest.test.strength.threshold>
 
-        <pitest.mutation.target>95</pitest.mutation.target>
-        <pitest.coverage.target>94</pitest.coverage.target>
+        <pitest.mutation.target>97</pitest.mutation.target>
+        <pitest.coverage.target>96</pitest.coverage.target>
         <pitest.test.strength.target>97</pitest.test.strength.target>
 
         <pitest.failOnError>false</pitest.failOnError>
