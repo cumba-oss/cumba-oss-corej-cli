@@ -2193,7 +2193,8 @@ public final class CdiscValidate
      * define.xml's own parent directory.
      * </p>
      *
-     * @return 0 when the report was written, 2 on an abort (message already on {@code err})
+     * @return 0 when the report was written, 2 on an abort, 1 when the engine failed while it ran
+     *         (message already on {@code err} in both cases)
      */
     private int runDefineConformance(Args args, Path outputBase, PrintStream err) throws IOException
     {
@@ -2265,15 +2266,28 @@ public final class CdiscValidate
             catch (DefineRuleSelectionException e)
             {
                 // Selection and corpus problems are the caller's to fix, so they surface as usage
-                // errors. An evaluation-time fault is NOT, and must propagate: reporting "invalid
-                // rules configuration" for a CustomCheck whose constructor throws sends the
-                // operator to inspect their own setup for an engine bug. The distinction is
-                // carried by the exception TYPE — it was briefly carried by substring-matching the
-                // message, which would have silently reclassified errors the first time one was
-                // reworded.
+                // errors (exit 2). This catch must stay FIRST: the exception extends
+                // IllegalStateException, which the next catch takes. The distinction is carried by
+                // the exception TYPE — it was briefly carried by substring-matching the message,
+                // which would have silently reclassified errors the first time one was reworded.
                 String message = e.getMessage();
                 throw new UsageException(
                         message != null ? message : "invalid Define-XML rule selection", e);
+            }
+            catch (IllegalStateException | UncheckedIOException e)
+            {
+                // An engine fault is NOT a usage error: reporting "invalid rules configuration"
+                // for a CustomCheck that cannot be instantiated, a parser that cannot be hardened
+                // or a vendored schema that cannot be read sends the operator to inspect their
+                // own setup for an engine or packaging bug. It is a failed check: one line on
+                // stderr, the trace at DEBUG, no report, no dataset run, exit 1 (the code the
+                // escaping exception produced before, so scripts see no change).
+                Throwable cause = e.getCause();
+                String causeMessage = cause == null ? null : cause.getMessage();
+                err.println("Error: Define-XML check failed: " + e.getMessage()
+                        + (causeMessage == null ? "" : ": " + causeMessage));
+                LOGGER.log(System.Logger.Level.DEBUG, "Define-XML check failed", e);
+                return 1;
             }
 
             Path target = outputBase.resolveSibling(fileName(outputBase) + ".define.json");

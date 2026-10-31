@@ -960,6 +960,67 @@ class CdiscValidateDefineXmlTest
         assertFalse(Files.exists(tempDir.resolve("bad.define.json")));
     }
 
+
+    /**
+     * DV5 (PLAN-define-check-version-display, DV-C8): a fault the engine throws while it runs is
+     * not a usage error and not a stack trace. A site rule whose {@code custom} check names a class
+     * that does not exist loads fine (rule classes resolve at evaluation time) and then fails in
+     * the evaluator; the CLI reports that as ONE {@code Error:} line, keeps the throwable at DEBUG,
+     * writes no define report, starts no dataset run, and exits 1 — the code the shipped CLI
+     * already exited with when the exception escaped {@code main}, so scripts see no change.
+     */
+    @Test
+    void validateXml_anEngineFaultDuringTheCheck_isOneErrorLineAndExit1() throws Exception
+    {
+        Path emptyData = Files.createDirectory(tempDir.resolve("data-fault"));
+        Path site = Files.writeString(tempDir.resolve("custom-site.json"), """
+                {
+                  "version" : "2.1",
+                  "rules" : {
+                    "SITE-C001" : {
+                      "Rule_Id" : "SITE-C001", "Rule_Set" : "CDISC", "Element" : "ODM",
+                      "Applicable_Versions" : [ "2.1" ],
+                      "Plain_Text_Rule" : "t", "Message" : "custom",
+                      "Check" : { "kind" : "custom", "className" : "net.cumba.no.SuchCheck" }
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+
+        Captured cap = new Captured();
+        int rc;
+        List<java.util.logging.LogRecord> traced;
+        try (LoggerCapture log = LoggerCapture.attach(CdiscValidate.class.getName()))
+        {
+            rc = OfflineCli.run(new String[]
+            {
+                    "-vx", "-d", emptyData.toString(), "-dxp", fixture().toString(), "-o",
+                    tempDir.resolve("fault.json").toString(), "--rules-dir", tempDir.toString(),
+                    "--define-rules-dir", defineRules(tempDir), "--define-family", "CDISC",
+                    "--define-rules-file", site.toString()
+            }, cap.out, cap.err);
+            traced = log.records().stream().filter(r -> r.getThrown() != null).toList();
+        }
+
+        String err = cap.errAsString();
+        assertEquals(1, rc, err);
+        List<String> errorLines = err.lines().filter(l -> l.startsWith("Error: ")).toList();
+        assertEquals(1, errorLines.size(), err);
+        assertTrue(errorLines.get(0).startsWith(
+                "Error: Define-XML check failed: cannot instantiate CustomCheck net.cumba.no.SuchCheck: "),
+                "the engine's message, then its cause's: " + err);
+        assertFalse(err.contains("\tat "), "no stack frame on stderr: " + err);
+        assertFalse(err.contains("invalid Define-XML rule"), "not a usage error: " + err);
+        assertEquals(1, traced.size(), "the throwable is logged once: " + traced);
+        assertEquals(java.util.logging.Level.FINE, traced.get(0).getLevel(),
+                "the trace is DEBUG, not on the console");
+        assertTrue(traced.get(0).getThrown() instanceof IllegalStateException,
+                String.valueOf(traced.get(0).getThrown()));
+        assertFalse(Files.exists(tempDir.resolve("fault.define.json")),
+                "no define report for a check that failed");
+        assertNoDatasetRun("fault");
+    }
+
     // ------------------------------------------------------------------
     // FL-a: the submission folder, -dv, a directory as -dxp, and the completion line's category
     // breakdown
