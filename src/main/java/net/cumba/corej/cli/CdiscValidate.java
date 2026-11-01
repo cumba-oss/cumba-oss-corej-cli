@@ -2282,10 +2282,7 @@ public final class CdiscValidate
                 // own setup for an engine or packaging bug. It is a failed check: one line on
                 // stderr, the trace at DEBUG, no report, no dataset run, exit 1 (the code the
                 // escaping exception produced before, so scripts see no change).
-                Throwable cause = e.getCause();
-                String causeMessage = cause == null ? null : cause.getMessage();
-                err.println("Error: Define-XML check failed: " + e.getMessage()
-                        + (causeMessage == null ? "" : ": " + causeMessage));
+                err.println(defineCheckFailure(e));
                 LOGGER.log(System.Logger.Level.DEBUG, "Define-XML check failed", e);
                 return 1;
             }
@@ -2311,6 +2308,28 @@ public final class CdiscValidate
                     byCategory.isEmpty() ? "none" : byCategory, target);
         }
         return 0;
+    }
+
+
+    /**
+     * The one stderr line for an engine fault of a Define-XML check: the fault's message (its class
+     * name when it has none, never {@code "null"}), then its cause's message unless the fault's
+     * message already carries it ({@code new IllegalStateException(cause)} takes the cause's
+     * {@code toString()} as its message).
+     *
+     * @param aFault
+     *            what the engine threw
+     * @return the line, {@code Error: Define-XML check failed: ...}
+     */
+    static String defineCheckFailure(RuntimeException aFault)
+    {
+        String message = aFault.getMessage() != null ? aFault.getMessage()
+                : aFault.getClass().getSimpleName();
+        Throwable cause = aFault.getCause();
+        String causeMessage = cause == null ? null : cause.getMessage();
+        boolean causeSaid = causeMessage == null || message.contains(causeMessage);
+        return "Error: Define-XML check failed: " + message
+                + (causeSaid ? "" : ": " + causeMessage);
     }
 
 

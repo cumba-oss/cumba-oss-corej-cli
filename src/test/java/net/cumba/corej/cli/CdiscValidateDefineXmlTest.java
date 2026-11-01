@@ -1006,9 +1006,11 @@ class CdiscValidateDefineXmlTest
         assertEquals(1, rc, err);
         List<String> errorLines = err.lines().filter(l -> l.startsWith("Error: ")).toList();
         assertEquals(1, errorLines.size(), err);
-        assertTrue(errorLines.get(0).startsWith(
-                "Error: Define-XML check failed: cannot instantiate CustomCheck net.cumba.no.SuchCheck: "),
-                "the engine's message, then its cause's: " + err);
+        // the cause is the ClassNotFoundException naming the class the message already names:
+        // it is not repeated (LOW-4 of the leaf review)
+        assertEquals(
+                "Error: Define-XML check failed: cannot instantiate CustomCheck net.cumba.no.SuchCheck",
+                errorLines.get(0), "the engine's message, its cause not repeated: " + err);
         assertFalse(err.contains("\tat "), "no stack frame on stderr: " + err);
         assertFalse(err.contains("invalid Define-XML rule"), "not a usage error: " + err);
         assertEquals(1, traced.size(), "the throwable is logged once: " + traced);
@@ -1019,6 +1021,35 @@ class CdiscValidateDefineXmlTest
         assertFalse(Files.exists(tempDir.resolve("fault.define.json")),
                 "no define report for a check that failed");
         assertNoDatasetRun("fault");
+    }
+
+
+    /**
+     * The engine-fault line says what failed even when the throwable is terse: a fault without a
+     * message names its type (never "null"), and a cause whose text the message already carries
+     * ({@code new IllegalStateException(cause)} takes the cause's {@code toString()}) is not
+     * repeated; a distinct cause message is still appended.
+     */
+    @Test
+    void anEngineFaultLineNeverSaysNullAndNeverRepeatsTheCause()
+    {
+        IOException io = new IOException("disk gone");
+        org.junit.jupiter.api.Assertions.assertAll(
+                () -> assertEquals("Error: Define-XML check failed: IllegalStateException",
+                        CdiscValidate.defineCheckFailure(new IllegalStateException())),
+                () -> assertEquals("Error: Define-XML check failed: java.io.IOException: disk gone",
+                        CdiscValidate.defineCheckFailure(new IllegalStateException(io))),
+                () -> assertEquals(
+                        "Error: Define-XML check failed: UncheckedIOException: disk gone",
+                        CdiscValidate
+                                .defineCheckFailure(new java.io.UncheckedIOException(null, io))),
+                () -> assertEquals(
+                        "Error: Define-XML check failed: cannot harden schema validator: disk gone",
+                        CdiscValidate.defineCheckFailure(
+                                new IllegalStateException("cannot harden schema validator", io))),
+                () -> assertEquals("Error: Define-XML check failed: cannot compile vendored schema",
+                        CdiscValidate.defineCheckFailure(new IllegalStateException(
+                                "cannot compile vendored schema", new IOException()))));
     }
 
     // ------------------------------------------------------------------
