@@ -1524,6 +1524,7 @@
             <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-datatable-impl</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
             <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-datatable-dictionary</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
             <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-cdisc-define</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
+            <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-cdisc-metadata-store</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
             <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-datatable-provider-define</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
             <dependency><groupId>net.cumba</groupId><artifactId>cumba-oss-datatable-provider-cdt</artifactId><version>${dependency.cumba-oss-datatable.version}</version></dependency>
             <!-- Test helpers extracted from the engine 2026-09-01, published from the
@@ -1779,6 +1780,10 @@
         <dependency>
             <groupId>net.cumba</groupId>
             <artifactId>cumba-oss-cdisc-define</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>net.cumba</groupId>
+            <artifactId>cumba-oss-cdisc-metadata-store</artifactId>
         </dependency>
 
         <!-- Define-XML conformance validator, driven by the validate-xml flag. -->

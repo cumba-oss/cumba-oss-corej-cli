@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
-import net.cumba.corej.core.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.razorvine.pickle.Pickler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -436,14 +436,14 @@ class CdiscValidateSeedCacheTest
 
 
         @Override
-        public net.cumba.corej.core.metadata.pickle.PickleSource forRepo(String aRepo,
+        public net.cumba.cdisc.metadata.store.pickle.PickleSource forRepo(String aRepo,
                 @org.jspecify.annotations.Nullable String aRef, String aRepoPath,
                 @org.jspecify.annotations.Nullable String aArchiveUrlTemplate,
                 @org.jspecify.annotations.Nullable Path aWorkDir)
         {
             calls.add(aRepo + " | " + aRef + " | " + aRepoPath + " | " + aArchiveUrlTemplate + " | "
                     + aWorkDir);
-            return new net.cumba.corej.core.metadata.pickle.LocalPickleSource(dir);
+            return new net.cumba.cdisc.metadata.store.pickle.LocalPickleSource(dir);
         }
     }
 
@@ -478,9 +478,9 @@ class CdiscValidateSeedCacheTest
 
         assertEquals(0, run.exitCode(), run.err());
         assertEquals(List
-                .of(net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource.DEFAULT_REPO_URI
+                .of(net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource.DEFAULT_REPO_URI
                         + " | null | "
-                        + net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource.DEFAULT_REPO_PATH
+                        + net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource.DEFAULT_REPO_PATH
                         + " | null | null"),
                 archives.calls);
         try (MetadataStore opened = MetadataStore.open(store))

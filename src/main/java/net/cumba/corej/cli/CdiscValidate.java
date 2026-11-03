@@ -23,18 +23,19 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
-import net.cumba.corej.core.CoreLibraryAccess;
-import net.cumba.corej.core.metadata.MetadataProductCatalogue;
-import net.cumba.corej.core.metadata.ProductKeyResolver;
-import net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource;
-import net.cumba.corej.core.metadata.pickle.LocalPickleSource;
-import net.cumba.corej.core.metadata.pickle.PickleSource;
-import net.cumba.corej.core.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.MetadataProductCatalogue;
+import net.cumba.cdisc.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
+import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
+import net.cumba.cdisc.metadata.store.pickle.PickleSource;
+import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
+import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
+import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
+import net.cumba.cdisc.metadata.store.standards.ProductKeyResolver;
+import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
-import net.cumba.corej.core.metadata.store.seed.PickleStoreSeeder;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedOptions;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedReport;
-import net.cumba.corej.core.metadata.store.seed.WebApiStoreSeeder;
 import net.cumba.corej.core.report.LibraryValidator;
 import net.cumba.corej.core.report.ReportFormat;
 import net.cumba.corej.core.report.ReportManager;
@@ -1260,7 +1261,7 @@ public final class CdiscValidate
             StoreSeedReport report;
             if (aArgs.seedCacheFromApi)
             {
-                CoreLibraryAccess access = CoreLibraryAccess.openIfConfigured().orElse(null);
+                CdiscLibraryAccess access = CdiscLibraryAccess.openIfConfigured().orElse(null);
                 if (access == null)
                 {
                     aErr.println("Error: --seed-cache-from-api needs a CDISC Library API key "
@@ -1984,7 +1985,8 @@ public final class CdiscValidate
         }
         try
         {
-            return ProductKeyResolver.resolveAllConfigured(args.metadataProducts, args.cache);
+            return ConfiguredProductCatalogue.resolveAllConfigured(args.metadataProducts,
+                    args.cache);
         }
         catch (IllegalArgumentException e)
         {

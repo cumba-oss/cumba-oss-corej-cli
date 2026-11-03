@@ -316,16 +316,15 @@ class CdiscValidateDefineXmlTest
     }
 
 
-    private static net.cumba.corej.core.metadata.store.StoredCodelist codelist(String aName,
+    private static net.cumba.cdisc.metadata.store.StoredCodelist codelist(String aName,
             String aSubmissionValue, String aCCode, boolean aExtensible,
             java.util.Map<String, String> aTerms)
     {
-        List<net.cumba.corej.core.metadata.store.StoredTerm> terms = new java.util.ArrayList<>();
-        aTerms.forEach(
-                (value, code) -> terms.add(new net.cumba.corej.core.metadata.store.StoredTerm(value,
-                        code, value, null, null)));
-        return new net.cumba.corej.core.metadata.store.StoredCodelist(aSubmissionValue, aCCode,
-                aName, aName, null, null, aExtensible, terms);
+        List<net.cumba.cdisc.metadata.store.StoredTerm> terms = new java.util.ArrayList<>();
+        aTerms.forEach((value, code) -> terms.add(
+                new net.cumba.cdisc.metadata.store.StoredTerm(value, code, value, null, null)));
+        return new net.cumba.cdisc.metadata.store.StoredCodelist(aSubmissionValue, aCCode, aName,
+                aName, null, null, aExtensible, terms);
     }
 
 
@@ -337,13 +336,13 @@ class CdiscValidateDefineXmlTest
      */
     static Path store(Path aDir) throws IOException
     {
-        net.cumba.corej.core.metadata.store.StoredCtPackage sdtm = new net.cumba.corej.core.metadata.store.StoredCtPackage(
+        net.cumba.cdisc.metadata.store.StoredCtPackage sdtm = new net.cumba.cdisc.metadata.store.StoredCtPackage(
                 "sdtmct-2024-03-29",
                 List.of(codelist("Sex", "SEX", "C66731", false,
                         java.util.Map.of("F", "C16576", "M", "C20197", "U", "C17998")),
                         codelist("Unit", "UNIT", "C71620", true,
                                 java.util.Map.of("mg", "C28253", "mL", "C28254"))));
-        net.cumba.corej.core.metadata.store.StoredCtPackage define = new net.cumba.corej.core.metadata.store.StoredCtPackage(
+        net.cumba.cdisc.metadata.store.StoredCtPackage define = new net.cumba.cdisc.metadata.store.StoredCtPackage(
                 "define-xmlct-2024-03-29", List.of(
                         codelist("Standard Name", "STDNAM", "C170452", true,
                                 java.util.Map.of("SDTMIG", "C170455", "SENDIG", "C170456", "ADaMIG",
@@ -357,22 +356,22 @@ class CdiscValidateDefineXmlTest
                         codelist("Analysis Purpose", "ANLPURP", "C117745", true,
                                 java.util.Map.of("PRIMARY OUTCOME MEASURE", "C117752",
                                         "SECONDARY OUTCOME MEASURE", "C117753"))));
-        net.cumba.corej.core.metadata.store.StoredVariable usubjid = net.cumba.corej.core.metadata.store.StoredVariable
+        net.cumba.cdisc.metadata.store.StoredVariable usubjid = net.cumba.cdisc.metadata.store.StoredVariable
                 .builder().name("USUBJID").label("Unique Subject Identifier").core("Req").build();
-        net.cumba.corej.core.metadata.store.StoredProduct ig = net.cumba.corej.core.metadata.store.StoredProduct
+        net.cumba.cdisc.metadata.store.StoredProduct ig = net.cumba.cdisc.metadata.store.StoredProduct
                 .builder().key("standards/sdtmig/3-4").name("SDTMIG").version("3-4")
                 .modelHref("/mdr/sdtm/2-0")
-                .classes(List.of(new net.cumba.corej.core.metadata.store.StoredClass(
-                        "Special-Purpose", null, "1", List.of(),
-                        List.of(new net.cumba.corej.core.metadata.store.StoredDataset("DM",
+                .classes(List.of(new net.cumba.cdisc.metadata.store.StoredClass("Special-Purpose",
+                        null, "1", List.of(),
+                        List.of(new net.cumba.cdisc.metadata.store.StoredDataset("DM",
                                 "Demographics", "1", "One record per subject", List.of(usubjid),
                                 null, null)),
                         null, List.of(), List.of(), List.of())))
                 .build();
-        net.cumba.corej.core.metadata.store.StoredProduct model = net.cumba.corej.core.metadata.store.StoredProduct
+        net.cumba.cdisc.metadata.store.StoredProduct model = net.cumba.cdisc.metadata.store.StoredProduct
                 .builder().key("models/sdtm/2-0").name("SDTM").version("2-0").build();
         Path store = aDir.resolve("store.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().addCtPackage(sdtm)
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().addCtPackage(sdtm)
                 .addCtPackage(define).addProduct(ig).addProduct(model)
                 .publishedCtPackages(List.of("sdtmct-2024-03-29", "define-xmlct-2024-03-29"))
                 .productCatalogue(List.of("standards/sdtmig/3-4")).write(store);

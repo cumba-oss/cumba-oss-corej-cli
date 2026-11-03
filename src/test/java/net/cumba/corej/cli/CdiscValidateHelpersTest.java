@@ -457,7 +457,7 @@ class CdiscValidateHelpersTest
         throws Exception
     {
         Path store = dir.resolve("metadata-cache.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(
                         List.of("standards/zzz/zzztestig-9-9", "standards/zzz/zzzotherig-1-0"))
                 .write(store);
@@ -548,9 +548,9 @@ class CdiscValidateHelpersTest
     {
         Path ambient = dir.resolve("ambient-store.zip");
         Path named = dir.resolve("named-store.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(List.of()).write(ambient);
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(List.of()).write(named);
 
         CdiscValidate.Args a = new CdiscValidate.Args();
@@ -678,8 +678,8 @@ class CdiscValidateHelpersTest
                     </MetaDataVersion></Study></ODM>
                 """);
         Path store = dir.resolve("store.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter()
-                .addCtPackage(new net.cumba.corej.core.metadata.store.StoredCtPackage(
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
                         "sdtmct-2024-03-29", List.of()))
                 .publishedCtPackages(List.of("sdtmct-2024-03-29")).productCatalogue(List.of())
                 .write(store);
@@ -727,7 +727,7 @@ class CdiscValidateHelpersTest
     @Test
     void withStoreRemedy_appendsTheSeedCacheRemedyOnlyForAnOldFormatStore()
     {
-        net.cumba.corej.core.metadata.store.StoreFormatException cause = new net.cumba.corej.core.metadata.store.StoreFormatException(
+        net.cumba.cdisc.metadata.store.StoreFormatException cause = new net.cumba.cdisc.metadata.store.StoreFormatException(
                 Path.of("old.zip"), 3, 4);
         String withRemedy = CdiscValidate.withStoreRemedy(
                 new net.cumba.corej.core.run.StudyValidationException(cause.describe(), cause));
@@ -815,12 +815,13 @@ class CdiscValidateHelpersTest
     @Test
     void httpArchives_buildsAnHttpSourceOverTheGivenRepo() throws Exception
     {
-        try (net.cumba.corej.core.metadata.pickle.PickleSource source = CdiscValidate.httpArchives()
+        try (net.cumba.cdisc.metadata.store.pickle.PickleSource source = CdiscValidate
+                .httpArchives()
                 .forRepo("https://example.org/repo.git", null, "resources/cache", null, null))
         {
             assertNotNull(source, "the production seam yields a source");
             assertTrue(
-                    source instanceof net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource,
+                    source instanceof net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource,
                     "and it is the HTTP one: " + source.getClass().getName());
         }
     }
@@ -1087,12 +1088,11 @@ class CdiscValidateHelpersTest
     void storeRemedy_namesAnUpgradeForANewerStoreAndAReSeedForAnOlderOne()
     {
         assertEquals(" Upgrade this tool, or replace the store with --seed-cache --seed-overwrite.",
-                CdiscValidate
-                        .storeRemedy(new net.cumba.corej.core.metadata.store.StoreFormatException(
-                                Path.of("new.zip"), 9, 5)));
+                CdiscValidate.storeRemedy(new net.cumba.cdisc.metadata.store.StoreFormatException(
+                        Path.of("new.zip"), 9, 5)));
         assertTrue(
                 CdiscValidate
-                        .storeRemedy(new net.cumba.corej.core.metadata.store.StoreFormatException(
+                        .storeRemedy(new net.cumba.cdisc.metadata.store.StoreFormatException(
                                 Path.of("old.zip"), 3, 5))
                         .startsWith(" Re-seed it with --seed-cache"));
     }
