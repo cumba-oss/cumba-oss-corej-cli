@@ -32,6 +32,7 @@ import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
 import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetablesFromNewerReaderException;
 import net.cumba.cdisc.metadata.store.standards.ProductKeyResolver;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
@@ -1381,15 +1382,31 @@ public final class CdiscValidate
         {
             // The engine's refusal to overwrite a NEWER-build store is neutral (review round 2,
             // M-NEWER d); this surface names its own explicit-refresh switch.
-            String remedy = e.getCause() instanceof StoreFormatException sf
-                    && sf.writtenByNewerBuild()
-                            ? " Pass --seed-overwrite to replace it deliberately, or upgrade"
-                                    + " this tool."
-                            : "";
+            String remedy = seedRefusalRemedy(e);
             aErr.println("Error: metadata store seeding failed: " + e.getMessage() + remedy);
             LOGGER.log(System.Logger.Level.DEBUG, "metadata store seeding failed", e);
             return 1;
         }
+    }
+
+
+    /**
+     * This surface's remedy for the engine's NEUTRAL seed refusals (review round 2, M-NEWER d;
+     * review REV-C L-2): a store of a newer format, or a codetables part a newer reader wrote while
+     * no codetables folder is given; empty for any other failure.
+     */
+    static String seedRefusalRemedy(Throwable aFailure)
+    {
+        if (aFailure.getCause() instanceof StoreFormatException sf && sf.writtenByNewerBuild())
+        {
+            return " Pass --seed-overwrite to replace it deliberately, or upgrade this tool.";
+        }
+        if (aFailure.getCause() instanceof CodetablesFromNewerReaderException)
+        {
+            return " Pass --codetables-dir to re-seed them from the codetables folder, or"
+                    + " --seed-overwrite to drop them deliberately, or upgrade this tool.";
+        }
+        return "";
     }
 
     /** One store seeder's {@code seed}, as a shape {@link #runSeeder} can drive. */

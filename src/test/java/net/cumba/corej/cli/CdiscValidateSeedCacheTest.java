@@ -18,9 +18,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import net.cumba.cdisc.metadata.store.CodetableEdition;
+import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStoreFixtures;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.razorvine.pickle.Pickler;
 import org.junit.jupiter.api.Test;
@@ -472,6 +475,43 @@ class CdiscValidateSeedCacheTest
         Run replaced = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
                 store.toString(), "--seed-overwrite");
         assertEquals(0, replaced.exitCode(), replaced.err());
+    }
+
+
+    /**
+     * Review REV-C L-2: the engine's refusal to drop a codetables part a NEWER reader wrote is
+     * neutral and typed; this surface appends its own options — the codetables folder or
+     * {@code --seed-overwrite} — and the folder then governs.
+     */
+    @Test
+    void aNewerReadersCodetablesRefuseASeedNamingThisSurfacesOptions(@TempDir Path root)
+        throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        MetadataStoreFixtures.populatedWriter()
+                .codetables(CodetableFixtures.seeded(CodetableFolderReader.REVISION + 1))
+                .write(store);
+
+        Run refused = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(1, refused.exitCode(), refused.err());
+        assertTrue(refused.err().contains("Error: metadata store seeding failed: metadata store "
+                + store + " holds codetables of reader revision "
+                + (CodetableFolderReader.REVISION + 1) + "; this build reads revision "
+                + CodetableFolderReader.REVISION + "; they were written by a newer build. Refusing"
+                + " to drop them without an explicit refresh. Pass --codetables-dir to re-seed"
+                + " them from the codetables folder, or --seed-overwrite to drop them"
+                + " deliberately, or upgrade this tool."), refused.err());
+        assertFalse(refused.err().contains("with refresh"), refused.err());
+
+        Run folder = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--codetables-dir", codetablesDir(root).toString());
+        // the folder governs (the fixture baseline publishes a CT package this pickle source
+        // lacks, so the run's exit code carries that unrelated warning)
+        assertTrue(folder.err().contains("  codetables: read 1 editions from "), folder.err());
+        assertFalse(folder.err().contains("Error:"), folder.err());
+        assertEquals(CodetableState.SEEDED, codetablesOf(store).state());
     }
 
 
