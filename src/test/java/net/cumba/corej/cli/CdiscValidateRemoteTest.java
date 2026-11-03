@@ -169,6 +169,34 @@ class CdiscValidateRemoteTest
 
 
     /**
+     * PLAN-corej-engine-sdtm-increment-gaps G-350 (V1 / V3, remote arm): the report's
+     * {@code Codetables} note (a codetable rule SKIPPED for the store) reaches stderr as the
+     * {@code Codetables:} line; a report without it prints none.
+     */
+    @Test
+    void remoteRunPrintsTheCodetablesLineWhenTheReportCarriesOne(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        RunResult healthy = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("healthy.json").toString());
+        assertEquals(0, healthy.code());
+        assertFalse(healthy.err().contains("Codetables:"), healthy.err());
+
+        reportBody = "{\"Conformance_Details\":{\"Standard\":\"SDTMIG\",\"Codetables\":"
+                + "\"no codetables are seeded: put the CDISC codetable files in a folder and"
+                + " re-seed with it\"},\"Issue_Details\":[]}";
+        RunResult unseeded = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("unseeded.json").toString());
+        assertEquals(0, unseeded.code());
+        assertTrue(
+                unseeded.err()
+                        .contains("Codetables: no codetables are seeded: put the CDISC"
+                                + " codetable files in a folder and re-seed with it"),
+                unseeded.err());
+    }
+
+
+    /**
      * PLAN-report-conformance-fields P14 / R7 (remote arm): the CT declaration mismatch is the
      * second run-level note the local path prints, and it reaches stderr in remote mode the same
      * way the dictionary basis does — from {@code Conformance_Details/CT_Declaration_Mismatch} of

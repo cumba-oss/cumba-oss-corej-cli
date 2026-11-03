@@ -73,14 +73,17 @@ class CdiscValidateUsageTest
             "rebuild the unified metadata store from", "--seed-cache-from-dir <dir>",
             "--seed-cache-from-api", "(needs an API key)", "--seed-overwrite",
             "re-acquire everything, ignoring what the", "store already holds", "--seed-dry-run",
-            "report without touching the store", "External dictionaries:",
+            "report without touching the store", "--codetables-dir <dir>",
+            "the folder of CDISC codetable mapping", "COREJ_CODETABLES_DIR /",
+            "dated on or before the bound CT apply.", "External dictionaries:",
             "--dictionaries-dir <dir>", "installed-dictionary store (default:",
-            "--snomed-version-select <v>", "--install-dictionaries", "--set-default",
-            "--skip-installed", "--dry-run", "Java-only extras:", "--rules-dir <dir>",
-            "rules directory", "--rules-file <file>", "extra rule package file (repeatable)",
-            "--runtime-report <file>", "CSV file for per-(dataset, rule) runtime",
-            "(default: <output>.runtime.csv; columns:", "domain,fileName,rowCount,columnCount,",
-            "coreId,elapsedMs,status,violationCount)", "-h,  --help", "show this help",
+            "--hgnc-version <v>", "--snomed-version-select <v>", "--install-dictionaries",
+            "--set-default", "--skip-installed", "--dry-run", "Java-only extras:",
+            "--rules-dir <dir>", "rules directory", "--rules-file <file>",
+            "extra rule package file (repeatable)", "--runtime-report <file>",
+            "CSV file for per-(dataset, rule) runtime", "(default: <output>.runtime.csv; columns:",
+            "domain,fileName,rowCount,columnCount,", "coreId,elapsedMs,status,violationCount)",
+            "-h,  --help", "show this help",
             "Remote mode (run the check on a remote REST service):", "--remote <baseUrl>",
             "REST service base URL; same effect as", "-Dcorej.remote.url. When set, the local data",
             "/ define.xml / rules-file / -rd reference", "data are uploaded and the run executes",
@@ -178,7 +181,10 @@ class CdiscValidateUsageTest
         // 159 since PLAN-define-families-from-packages C23: --define-family names the families the
         // define corpus's packages.json publishes instead of a list compiled into the engine
         // (2 lines -> 3).
-        assertEquals(159, lineCount, "help banner line count changed: " + lineCount);
+        // 168 since PLAN-corej-engine-sdtm-increment-gaps G-350 / G-355: the 8-line
+        // --codetables-dir entry in the seeding block, and the credential-free download line names
+        // HGNC (2 lines -> 3; --hgnc-version shares the --snomed-version-select line).
+        assertEquals(168, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

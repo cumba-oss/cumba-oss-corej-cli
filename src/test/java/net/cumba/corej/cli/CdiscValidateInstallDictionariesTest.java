@@ -91,14 +91,26 @@ class CdiscValidateInstallDictionariesTest
         System.clearProperty(DictionaryDirectoryResolver.SP_DIR);
         System.clearProperty("corej.dictionaries.evsBaseUrl");
         System.clearProperty("corej.dictionaries.uniiArchiveUrl");
+        System.clearProperty("corej.dictionaries.hgncUrl");
     }
 
     /**
-     * A loopback stand-in for the three credential-free authorities, wired in through the
+     * Four rows of genenames.org's HGNC complete set (CC0, downloaded 2026-11-03 — the
+     * {@code cumba-datatable-dictionary} test excerpt's rows, cut to the four columns the converter
+     * reads): three approved symbols, the newest {@code date_modified} 2026-10-23 being the
+     * version, and one withdrawn entry that must not install.
+     */
+    private static final byte[] HGNC_EXCERPT = String.join("\n",
+            "hgnc_id\tsymbol\tstatus\tdate_modified", "HGNC:5\tA1BG\tApproved\t2023-01-20",
+            "HGNC:27622\tFRRS1\tApproved\t2026-10-23", "HGNC:3430\tERBB2\tApproved\t2023-01-20",
+            "HGNC:1\tA12M1\tEntry Withdrawn\t", "").getBytes(StandardCharsets.UTF_8);
+
+    /**
+     * A loopback stand-in for the four credential-free authorities, wired in through the
      * URL-override system properties for the lifetime of one test: NCI EVS serving MED-RT (flat
      * file + DTS zip) and the SEND CT pair (space-named files), and precisionFDA serving the UNII
-     * zip behind its 308 redirect. Unmatched paths get the EVS SPA shell — HTTP 200,
-     * {@code text/html} — exactly like the real host.
+     * zip behind its 308 redirect, and genenames.org serving the HGNC complete set. Unmatched paths
+     * get the EVS SPA shell — HTTP 200, {@code text/html} — exactly like the real host.
      */
     private static final class StubAuthorities implements AutoCloseable
     {
@@ -127,6 +139,7 @@ class CdiscValidateInstallDictionariesTest
                     "2026-03-27\n".getBytes(StandardCharsets.UTF_8));
             files.put("/gateway/UNII_Data.zip", zip("UNII_Records_4Aug2026.txt",
                     "UNII\tDISPLAY_NAME\nR16CO5Y76E\tASPIRIN\nH4L5F6D7S8\tSODIUM CHLORIDE\n"));
+            files.put("/hgnc/tsv/hgnc_complete_set.txt", HGNC_EXCERPT);
 
             server = com.sun.net.httpserver.HttpServer.create(
                     new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0),
@@ -139,6 +152,8 @@ class CdiscValidateInstallDictionariesTest
             System.setProperty("corej.dictionaries.evsBaseUrl", base + "/ftp1/");
             System.setProperty("corej.dictionaries.uniiArchiveUrl",
                     base + "/uniisearch/archive/latest/UNII_Data.zip");
+            System.setProperty("corej.dictionaries.hgncUrl",
+                    base + "/hgnc/tsv/hgnc_complete_set.txt");
         }
 
 
@@ -185,6 +200,7 @@ class CdiscValidateInstallDictionariesTest
             server.stop(0);
             System.clearProperty("corej.dictionaries.evsBaseUrl");
             System.clearProperty("corej.dictionaries.uniiArchiveUrl");
+            System.clearProperty("corej.dictionaries.hgncUrl");
         }
     }
 
@@ -332,12 +348,12 @@ class CdiscValidateInstallDictionariesTest
 
     /**
      * Phase 7a's single-command route: an install run naming no input downloads and installs the
-     * three credential-free dictionaries — MED-RT, UNII, neoplasm — licences and provenance
+     * four credential-free dictionaries — MED-RT, UNII, neoplasm, HGNC — licences and provenance
      * included. The authorities are a loopback stub (via the URL-override system properties);
      * nothing here touches the public internet.
      */
     @Test
-    void noInputInstallsTheThreeCredentialFreeDictionariesByDownload() throws Exception
+    void noInputInstallsTheFourCredentialFreeDictionariesByDownload() throws Exception
     {
         try (StubAuthorities _ = new StubAuthorities())
         {
@@ -345,7 +361,11 @@ class CdiscValidateInstallDictionariesTest
                     store().toString());
 
             assertEquals(0, run.exitCode(), run.err());
-            assertTrue(run.err().contains("3 installed"), run.err());
+            assertTrue(run.err().contains("4 installed"), run.err());
+            assertTrue(
+                    Files.isRegularFile(
+                            store().resolve("hgnc").resolve("2026-10-23").resolve("hgnc.json")),
+                    "HGNC installs under its newest date_modified: " + run.err());
             assertTrue(Files.isRegularFile(
                     store().resolve("medrt").resolve("2026.07.06").resolve("medrt.json")));
             assertTrue(Files.isRegularFile(
@@ -362,10 +382,39 @@ class CdiscValidateInstallDictionariesTest
             assertTrue(sources.contains("## medrt"), sources);
             assertTrue(sources.contains("## unii"), sources);
             assertTrue(sources.contains("## neoplasm"), sources);
+            assertTrue(sources.contains("## hgnc"), sources);
             assertTrue(sources.contains("SHA-256 "), sources);
             assertTrue(run.err().contains("terms: "),
                     "the terms location must be surfaced at install time: " + run.err());
         }
+    }
+
+
+    /**
+     * G-355: a local {@code --hgnc
+     *
+    <dir>
+     * } holding genenames.org's complete set installs the approved symbols only, versioned by the
+     * newest {@code date_modified}, with the CC0 notice beside the data — and a withdrawn entry's
+     * symbol is not a valid value.
+     */
+    @Test
+    void aLocalHgncCompleteSetInstallsItsApprovedSymbols() throws Exception
+    {
+        Path raw = Files.createDirectories(tempDir.resolve("raw-hgnc"));
+        Files.write(raw.resolve("hgnc_complete_set.txt"), HGNC_EXCERPT);
+
+        Run run = invoke("--install-dictionaries", "--dictionaries-dir", store().toString(),
+                "--hgnc", raw.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        Path version = store().resolve("hgnc").resolve("2026-10-23");
+        String house = Files.readString(version.resolve("hgnc.json"));
+        assertTrue(house.contains("\"ERBB2\""), house);
+        assertTrue(house.contains("\"HGNC:3430\""), house);
+        assertFalse(house.contains("A12M1"), "a withdrawn symbol must not install: " + house);
+        assertTrue(Files.isRegularFile(version.resolve("LICENSES").resolve("HGNC.txt")),
+                "the CC0 notice is written beside the data");
     }
 
 
@@ -675,7 +724,7 @@ class CdiscValidateInstallDictionariesTest
     @org.junit.jupiter.params.ParameterizedTest(name = "--{0} routes to its converter")
     @org.junit.jupiter.params.provider.ValueSource(strings =
     {
-            "meddra", "whodrug", "loinc", "medrt", "unii", "snomed", "neoplasm"
+            "meddra", "whodrug", "loinc", "medrt", "unii", "snomed", "neoplasm", "hgnc"
     })
     void eachInstallerInputRoutesToItsConverter(String type) throws Exception
     {
@@ -782,12 +831,12 @@ class CdiscValidateInstallDictionariesTest
                 "-d", "/tmp", "--meddra-version", "27.0", "--whodrug-version", "SEP_2020",
                 "--loinc-version", "2.80", "--medrt-version", "2026.07.06", "--unii-version",
                 "4Aug2026", "--snomed-version-select", "2024-09-01", "--neoplasm-version",
-                "2026-03-27"
+                "2026-03-27", "--hgnc-version", "2026-10-23"
         }, new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
 
         assertEquals(Map.of("meddra", "27.0", "whodrug", "SEP_2020", "loinc", "2.80", "medrt",
-                "2026.07.06", "unii", "4Aug2026", "snomed", "2024-09-01", "neoplasm", "2026-03-27"),
-                a.dictionaryVersions());
+                "2026.07.06", "unii", "4Aug2026", "snomed", "2024-09-01", "neoplasm", "2026-03-27",
+                "hgnc", "2026-10-23"), a.dictionaryVersions());
     }
 
 

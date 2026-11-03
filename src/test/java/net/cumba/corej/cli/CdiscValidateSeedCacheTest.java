@@ -17,7 +17,11 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+import net.cumba.cdisc.metadata.store.CodetableEdition;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.razorvine.pickle.Pickler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -101,6 +105,181 @@ class CdiscValidateSeedCacheTest
             assertTrue(opened.product("standards/sdtmig/3-4").isPresent(),
                     "the projected IG product must be readable");
         }
+    }
+
+
+    /** A codetables folder holding one synthetic DD-shaped mapping file (no CDISC content). */
+    private static Path codetablesDir(Path aRoot) throws IOException
+    {
+        Path dir = Files.createDirectories(aRoot.resolve("codetables"));
+        CodetableWorkbooks.ddShaped().write(dir.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
+        Files.writeString(dir.resolve("notes.txt"), "not a codetable");
+        return dir;
+    }
+
+
+    private static StoredCodetables codetablesOf(Path aStore) throws IOException
+    {
+        try (MetadataStore opened = MetadataStore.open(aStore))
+        {
+            return opened.codetables();
+        }
+    }
+
+
+    /**
+     * G-350 (ENG-D21): {@code --codetables-dir} on a seed run reads the folder into the store's
+     * codetables part, and the seed's {@code codetables:} lines reach the operator's stream — the
+     * editions read and the file it ignored.
+     */
+    @Test
+    void aCodetablesFolderIsSeededIntoTheStoreAndReported(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        Path folder = codetablesDir(root);
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--codetables-dir", folder.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        StoredCodetables codetables = codetablesOf(store);
+        assertEquals(CodetableState.SEEDED, codetables.state());
+        assertEquals(List.of("DD"), ((StoredCodetables.Seeded) codetables).editions().stream()
+                .map(CodetableEdition::id).toList());
+        assertTrue(run.err().contains("  codetables: read 1 editions from "
+                + folder.toAbsolutePath() + ": DD@2023-06-30"), run.err());
+        assertTrue(
+                run.err().contains(
+                        "  codetables: not a codetable mapping file, ignored: " + "notes.txt"),
+                run.err());
+    }
+
+
+    /**
+     * ENG-D21's carry-forward arm: a re-seed WITHOUT a folder keeps the existing store's codetables
+     * and says so; {@code --seed-overwrite} without a folder drops them and says so.
+     */
+    @Test
+    void withoutAFolderTheCodetablesAreCarriedAndOverwriteDropsThem(@TempDir Path root)
+        throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        Path pickles = pickleDir(root);
+        assertEquals(0, invoke("--seed-cache-from-dir", pickles.toString(), "-ca", store.toString(),
+                "--codetables-dir", codetablesDir(root).toString()).exitCode());
+
+        Run carried = invoke("--seed-cache-from-dir", pickles.toString(), "-ca", store.toString());
+        assertEquals(0, carried.exitCode(), carried.err());
+        assertEquals(CodetableState.SEEDED, codetablesOf(store).state());
+        assertTrue(carried.err().contains("  codetables: no codetables folder given - carried "
+                + "forward from the existing store (1 editions"), carried.err());
+
+        Run dropped = invoke("--seed-cache-from-dir", pickles.toString(), "-ca", store.toString(),
+                "--seed-overwrite");
+        assertEquals(0, dropped.exitCode(), dropped.err());
+        assertEquals(CodetableState.NOT_SEEDED, codetablesOf(store).state());
+        assertTrue(dropped.err().contains("  codetables: refresh without a codetables folder"),
+                dropped.err());
+    }
+
+
+    /**
+     * The dry run reads the folder exactly as a real run would (the temporary target it seeds must
+     * carry the folder), and still writes nothing.
+     */
+    @Test
+    void aDryRunReadsTheCodetablesFolderToo(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--codetables-dir", codetablesDir(root).toString(),
+                "--seed-dry-run");
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertFalse(Files.exists(store), "a dry run must not create the store");
+        assertTrue(run.err().contains("  codetables: read 1 editions from "), run.err());
+    }
+
+
+    /** A named folder that is not a directory fails the seed, naming it — never a silent carry. */
+    @Test
+    void aMissingCodetablesFolderFailsTheSeedNamingIt(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        Path missing = root.resolve("no-such-codetables");
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--codetables-dir", missing.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("Error: metadata store seeding failed: ")
+                && run.err().contains(missing.toAbsolutePath().toString()), run.err());
+        assertFalse(Files.exists(store), "a failed seed writes no store");
+    }
+
+
+    /**
+     * The precedence: {@code --codetables-dir} &gt; {@code COREJ_CODETABLES_DIR} &gt;
+     * {@code corej.codetablesDir} &gt; none (the {@code --dictionaries-dir} order).
+     */
+    @Test
+    void theCodetablesFolderPrecedenceIsFlagThenEnvironmentThenProperty(@TempDir Path root)
+    {
+        java.util.function.UnaryOperator<String> env = name -> CdiscValidate.ENV_CODETABLES_DIR
+                .equals(name) ? root.resolve("from-env").toString() : null;
+        java.util.function.UnaryOperator<String> noEnv = _ -> null;
+        String before = System.getProperty(CdiscValidate.SP_CODETABLES_DIR);
+        try
+        {
+            System.setProperty(CdiscValidate.SP_CODETABLES_DIR,
+                    root.resolve("from-property").toString());
+            CdiscValidate.Args flagged = CdiscValidate.Args.parse(new String[]
+            {
+                    "--seed-cache", "--codetables-dir", root.resolve("from-flag").toString()
+            });
+            CdiscValidate.Args bare = CdiscValidate.Args.parse(new String[]
+            {
+                    "--seed-cache"
+            });
+            assertEquals(root.resolve("from-flag").toAbsolutePath(),
+                    CdiscValidate.codetablesDir(flagged, env));
+            assertEquals(root.resolve("from-env").toAbsolutePath(),
+                    CdiscValidate.codetablesDir(bare, env));
+            assertEquals(root.resolve("from-property").toAbsolutePath(),
+                    CdiscValidate.codetablesDir(bare, noEnv));
+            System.clearProperty(CdiscValidate.SP_CODETABLES_DIR);
+            assertEquals(null, CdiscValidate.codetablesDir(bare, noEnv),
+                    "nothing configured: no folder, so the store's codetables are carried");
+        }
+        finally
+        {
+            if (before == null)
+            {
+                System.clearProperty(CdiscValidate.SP_CODETABLES_DIR);
+            }
+            else
+            {
+                System.setProperty(CdiscValidate.SP_CODETABLES_DIR, before);
+            }
+        }
+    }
+
+
+    /** Outside a seed run {@code --codetables-dir} reads nothing, and the ignore note says so. */
+    @Test
+    void codetablesDirOnAValidateRunJoinsTheIgnoreNote()
+    {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        CdiscValidate.Args.parse(new String[]
+        {
+                "-d", "/tmp", "--codetables-dir", "/tmp/codetables"
+        }, new PrintStream(err, true, StandardCharsets.UTF_8));
+
+        assertTrue(
+                err.toString(StandardCharsets.UTF_8)
+                        .contains("Note: ignoring unsupported options: --codetables-dir"),
+                err.toString(StandardCharsets.UTF_8));
     }
 
 

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
 import net.cumba.corej.core.report.LibraryValidator;
+import net.cumba.corej.core.report.ReportSections;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -42,6 +43,28 @@ class CdiscValidateHelpersTest
     // ------------------------------------------------------------------
     // buildRemoteRequest + putIfNotNull
     // ------------------------------------------------------------------
+
+    /**
+     * G-350 V1 / V3: a local run prints the report header's {@code Codetables} note as the
+     * {@code Codetables:} line, read from the assembled sections the writers serialise; a header
+     * without the note prints none.
+     */
+    @Test
+    void theCodetablesLineComesFromTheAssembledHeader()
+    {
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("Standard", "SDTMIG");
+        assertNull(CdiscValidate.codetablesLine(
+                ReportSections.fromExportDocument(Map.of("Conformance_Details", header))));
+        header.put("Codetables", "the codetables were read by an older build: re-seed with the"
+                + " codetables folder");
+        assertEquals(
+                "Codetables: the codetables were read by an older build: re-seed with the"
+                        + " codetables folder",
+                CdiscValidate.codetablesLine(
+                        ReportSections.fromExportDocument(Map.of("Conformance_Details", header))));
+    }
+
 
     @Test
     void buildRemoteRequest_minimal_onlyRequiredAndThreads() throws Exception
@@ -793,7 +816,7 @@ class CdiscValidateHelpersTest
     void httpDownloads_buildsASourceForEachCredentialFreeTypeAndRefusesTheOthers() throws Exception
     {
         CdiscValidate.DictionaryDownloads downloads = CdiscValidate.httpDownloads();
-        for (String type : List.of("medrt", "unii", "neoplasm"))
+        for (String type : List.of("medrt", "unii", "neoplasm", "hgnc"))
         {
             assertNotNull(downloads.forType(type), type + " is downloadable without credentials");
         }
@@ -1142,10 +1165,11 @@ class CdiscValidateHelpersTest
     void installerInputs_mapsEveryOptionToItsTypeInInstallOrder()
     {
         CdiscValidate.Args a = parse("--install-dictionaries", "--meddra", "m", "--whodrug", "w",
-                "--loinc", "l", "--medrt", "r", "--unii", "u", "--snomed", "s", "--neoplasm", "n");
+                "--loinc", "l", "--medrt", "r", "--unii", "u", "--snomed", "s", "--neoplasm", "n",
+                "--hgnc", "h");
         assertEquals(
                 List.of("meddra=m", "whodrug=w", "loinc=l", "medrt=r", "unii=u", "snomed=s",
-                        "neoplasm=n"),
+                        "neoplasm=n", "hgnc=h"),
                 a.installerInputs().entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
                         .toList());
     }

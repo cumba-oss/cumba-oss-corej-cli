@@ -58,6 +58,7 @@ import net.cumba.datatable.dictionary.convert.DictionaryDirectoryResolver;
 import net.cumba.datatable.dictionary.convert.DictionaryInstaller;
 import net.cumba.datatable.dictionary.convert.DictionaryLicences;
 import net.cumba.datatable.dictionary.convert.DictionarySource;
+import net.cumba.datatable.dictionary.convert.HgncConverter;
 import net.cumba.datatable.dictionary.convert.HttpDictionarySource;
 import net.cumba.datatable.dictionary.convert.InstallReport;
 import net.cumba.datatable.dictionary.convert.LocalDictionarySource;
@@ -161,18 +162,19 @@ import picocli.CommandLine.ParseResult;
  *                                          COREJ_DICTIONARIES_DIR env, corej.dictionariesDir
  *                                          sysprop, then ./dictionaries)
  *        --&lt;type&gt;-version &lt;v&gt;             bind an installed dictionary version for the run
- *                                          (meddra/whodrug/loinc/medrt/unii/neoplasm; SNOMED
+ *                                          (meddra/whodrug/loinc/medrt/unii/neoplasm/hgnc; SNOMED
  *                                          uses --snomed-version-select). Precedence: option,
  *                                          then define.xml ExternalCodeList Version, then the
  *                                          store's selected-versions.json; strictly no
  *                                          substitution — an uninstalled version SKIPs.
  *        --install-dictionaries           install dictionaries into the store, then exit.
- *                                          With no input options, downloads the three
+ *                                          With no input options, downloads the four
  *                                          credential-free ones (MED-RT and neoplasm from NCI
- *                                          EVS, UNII from precisionFDA) — as does a bare
- *                                          --medrt / --unii / --neoplasm. Local vendor
- *                                          distributions: --meddra --whodrug --loinc --medrt
- *                                          --unii --snomed --neoplasm, each taking a
+ *                                          EVS, UNII from precisionFDA, HGNC from genenames.org)
+ *                                          — as does a bare --medrt / --unii / --neoplasm /
+ *                                          --hgnc. Local vendor distributions: --meddra
+ *                                          --whodrug --loinc --medrt --unii --snomed --neoplasm
+ *                                          --hgnc, each taking a
  *                                          directory; --set-default rebinds an existing
  *                                          selection, also to a version already installed,
  *                                          --skip-installed leaves an
@@ -180,6 +182,14 @@ import picocli.CommandLine.ParseResult;
  *                                          (idempotent re-runs), --dry-run writes nothing. Outside
  *                                          install mode the input options stay
  *                                          accepted-but-ignored (Python-CLI compatibility).
+ *
+ * CDISC codetables (PLAN-corej-engine-sdtm-increment-gaps G-350):
+ *        --codetables-dir &lt;dir&gt;          with a --seed-cache* mode: the folder holding the
+ *                                          user's CDISC codetable mapping files, read into the
+ *                                          store's codetables part (default:
+ *                                          COREJ_CODETABLES_DIR env, corej.codetablesDir
+ *                                          sysprop, else none: the existing store's codetables
+ *                                          are carried forward, --seed-overwrite drops them)
  *
  * Java-only extras:
  *        --rules-dir &lt;dir&gt;                rules directory (default ./rules; also COREJ_RULES_DIR env / corej.rules.dir sysprop)
@@ -240,6 +250,16 @@ public final class CdiscValidate
     /** The xlsx writer's declared per-sheet row cap; the option {@code -mr} feeds. */
     private static final String MAX_ROWS_PER_SHEET = "maxRowsPerSheet";
 
+    /**
+     * The report header key of the G-350 V3 note (PLAN-corej-engine-sdtm-increment-gaps): present
+     * only when a codetable rule SKIPPED because the store's codetables are not seeded, outdated or
+     * hold no edition in force; the CLI prints it as the run-time {@code Codetables:} line.
+     */
+    static final String CODETABLES_KEY = "Codetables";
+
+    /** The stderr prefix of the run-time codetables line (local and remote alike). */
+    static final String CODETABLES_LINE_PREFIX = "Codetables: ";
+
     /** Per-poll long-poll window for {@code --remote} status (server caps this at 60s). */
     private static final int REMOTE_POLL_SECONDS = 30;
 
@@ -248,13 +268,26 @@ public final class CdiscValidate
      * else — LOINC (free account), SNOMED, MedDRA, WHODrug (licensed distributions) — installs from
      * a local path only. Ordered, so a no-input install run is deterministic.
      */
-    private static final List<String> DOWNLOADABLE_TYPES = List.of("medrt", "unii", "neoplasm");
+    private static final List<String> DOWNLOADABLE_TYPES = List.of("medrt", "unii", "neoplasm",
+            "hgnc");
 
     /** System property overriding the NCI EVS base URL for dictionary downloads. */
     private static final String SP_EVS_BASE_URL = "corej.dictionaries.evsBaseUrl";
 
     /** System property overriding the precisionFDA UNII archive URL for dictionary downloads. */
     private static final String SP_UNII_ARCHIVE_URL = "corej.dictionaries.uniiArchiveUrl";
+
+    /** System property overriding the genenames.org HGNC complete-set URL (G-355). */
+    private static final String SP_HGNC_URL = "corej.dictionaries.hgncUrl";
+
+    /**
+     * Environment variable naming the CDISC codetables folder a seed run reads (G-350; second in
+     * the {@code --codetables-dir} precedence, the {@code COREJ_DICTIONARIES_DIR} pattern).
+     */
+    static final String ENV_CODETABLES_DIR = "COREJ_CODETABLES_DIR";
+
+    /** System property naming the CDISC codetables folder (third in the precedence). */
+    static final String SP_CODETABLES_DIR = "corej.codetablesDir";
 
     /**
      * The dictionary <b>download</b> seam — package-visible so a test can hand the installer a
@@ -747,6 +780,7 @@ public final class CdiscValidate
                 List<Path> writtenPaths = new ArrayList<>();
                 String dictionaryBasis = null;
                 String ctDeclarationMismatch = null;
+                String codetablesNote = null;
                 for (String format : formats)
                 {
                     Path path = reportPathFor(outputBase, format);
@@ -762,6 +796,10 @@ public final class CdiscValidate
                     {
                         ctDeclarationMismatch = conformanceNoteOf(body, "CT_Declaration_Mismatch");
                     }
+                    if (codetablesNote == null)
+                    {
+                        codetablesNote = conformanceNoteOf(body, CODETABLES_KEY);
+                    }
                 }
                 // D13 surface 5 holds in remote mode too: the degradation line the local path
                 // prints must not vanish just because the engine ran on the server. The fetched
@@ -774,6 +812,10 @@ public final class CdiscValidate
                 if (ctDeclarationMismatch != null)
                 {
                     err.println("CT selection: " + ctDeclarationMismatch);
+                }
+                if (codetablesNote != null)
+                {
+                    err.println(CODETABLES_LINE_PREFIX + codetablesNote);
                 }
                 LOGGER.log(System.Logger.Level.INFO,
                         "Validation complete (remote): {0} findings. Report: {1}",
@@ -1201,6 +1243,18 @@ public final class CdiscValidate
 
 
     /**
+     * The run-time {@code Codetables:} line of a local run (G-350 V1 / V3), from the assembled
+     * report header's {@link #CODETABLES_KEY} note, or {@code null} when the report carries none
+     * (no codetable rule SKIPPED for the store).
+     */
+    static @Nullable String codetablesLine(ReportSections aSections)
+    {
+        Object note = aSections.conformanceDetails().get(CODETABLES_KEY);
+        return note == null ? null : CODETABLES_LINE_PREFIX + note;
+    }
+
+
+    /**
      * The run-level note {@code aKey} ({@code Dictionary_Basis} or {@code CT_Declaration_Mismatch})
      * carried by a fetched remote report body, or {@code null} when the run was healthy (each field
      * is present only on a degraded run) or the body is not JSON. {@code findValue} searches the
@@ -1252,8 +1306,12 @@ public final class CdiscValidate
         // ⚠ Unlike a READ, the target need not exist — seeding is what creates it — so this does
         // not go through StoreMetadataProviderFactory.resolveConfiguredFile.
         Path target = resolveSeedTargetStore(aArgs);
+        // G-350 (ENG-D21): the codetables folder, when one is named, rebuilds the store's
+        // codetables part; without one the existing store's part is carried forward (dropped by
+        // --seed-overwrite, which ignores the existing store whole).
         StoreSeedOptions options = StoreSeedOptions.of(target).withRefresh(aArgs.seedOverwrite)
-                .withFetchedAt(java.time.Instant.now().toString());
+                .withFetchedAt(java.time.Instant.now().toString())
+                .withCodetablesDir(codetablesDir(aArgs, System::getenv));
 
         try
         {
@@ -1300,6 +1358,12 @@ public final class CdiscValidate
             for (String detail : report.details())
             {
                 aErr.println("  detail: " + detail);
+            }
+            // G-350 V1 at seed time: what the codetables part now holds (or why it is not
+            // seeded). Each line starts "codetables: "; they are never warnings.
+            for (String line : report.codetableLines())
+            {
+                aErr.println("  " + line);
             }
             boolean nothingSeeded = report.productsSeeded() + report.productsCarried() == 0
                     && report.ctPackagesFetched() + report.ctPackagesCarried() == 0;
@@ -1363,13 +1427,49 @@ public final class CdiscValidate
                 // The seeder must see an ABSENT baseline, not an empty file it would warn about.
                 Files.delete(temp);
             }
+            // The codetables folder travels into the dry run too: it reads (and reports) the
+            // folder exactly as a real run would.
             return aSeeding.seed(new StoreSeedOptions(temp, aOptions.refresh(),
-                    aOptions.fetchedAt(), aOptions.provenanceOverride()));
+                    aOptions.fetchedAt(), aOptions.provenanceOverride(), aOptions.codetablesDir()));
         }
         finally
         {
             Files.deleteIfExists(temp);
         }
+    }
+
+
+    /**
+     * The codetables folder a seed run reads (G-350): {@code --codetables-dir} &gt;
+     * {@code COREJ_CODETABLES_DIR} &gt; {@code corej.codetablesDir} — the
+     * {@code --dictionaries-dir} precedence — else {@code null}, which carries the existing store's
+     * codetables forward. A named folder that is not a directory fails the seed (the store's reader
+     * names it), never a silent carry-forward.
+     *
+     * @param aArgs
+     *            the parsed arguments ({@code --codetables-dir}).
+     * @param aEnv
+     *            the environment lookup, {@code System::getenv} in production (a test hands a fake,
+     *            as for {@link #installTargetDir}).
+     * @return the folder, or {@code null} when none is configured.
+     */
+    static @Nullable Path codetablesDir(Args aArgs, UnaryOperator<String> aEnv)
+    {
+        if (aArgs.codetablesDir != null && !aArgs.codetablesDir.isBlank())
+        {
+            return Path.of(aArgs.codetablesDir).toAbsolutePath();
+        }
+        String env = aEnv.apply(ENV_CODETABLES_DIR);
+        if (env != null && !env.isBlank())
+        {
+            return Path.of(env).toAbsolutePath();
+        }
+        String sysProp = System.getProperty(SP_CODETABLES_DIR);
+        if (sysProp != null && !sysProp.isBlank())
+        {
+            return Path.of(sysProp).toAbsolutePath();
+        }
+        return null;
     }
 
 
@@ -1681,6 +1781,7 @@ public final class CdiscValidate
         case "unii" -> new UniiConverter();
         case "snomed" -> new SnomedConverter();
         case "neoplasm" -> new NeoplasmConverter();
+        case "hgnc" -> new HgncConverter();
         default -> throw new IllegalArgumentException("no converter for dictionary type " + aType);
         };
     }
@@ -1688,9 +1789,10 @@ public final class CdiscValidate
 
     /**
      * The download source for one of the {@link #DOWNLOADABLE_TYPES}. The base URLs are overridable
-     * through system properties — {@value #SP_EVS_BASE_URL} for the two NCI EVS artefact sets and
-     * {@value #SP_UNII_ARCHIVE_URL} for precisionFDA — so tests (and a mirror deployment) can point
-     * the installer at another host; the defaults are the public authorities.
+     * through system properties — {@value #SP_EVS_BASE_URL} for the two NCI EVS artefact sets,
+     * {@value #SP_UNII_ARCHIVE_URL} for precisionFDA and {@value #SP_HGNC_URL} for the
+     * genenames.org HGNC complete set — so tests (and a mirror deployment) can point the installer
+     * at another host; the defaults are the public authorities.
      */
     static DictionaryDownloads httpDownloads()
     {
@@ -1708,6 +1810,8 @@ public final class CdiscValidate
         case "neoplasm" -> HttpDictionarySource.neoplasm(evsBase);
         case "unii" -> HttpDictionarySource.unii(System.getProperty(SP_UNII_ARCHIVE_URL,
                 HttpDictionarySource.DEFAULT_UNII_ARCHIVE_URL));
+        case "hgnc" -> HttpDictionarySource
+                .hgnc(System.getProperty(SP_HGNC_URL, HttpDictionarySource.DEFAULT_HGNC_URL));
         default -> throw new IllegalArgumentException("no download source for dictionary type "
                 + aType + " — it needs an account or a licensed distribution");
         };
@@ -1869,6 +1973,13 @@ public final class CdiscValidate
         if (ctDeclarationMismatch != null)
         {
             err.println("CT selection: " + ctDeclarationMismatch);
+        }
+        // G-350 V1 / V3 (PLAN-corej-engine-sdtm-increment-gaps): the same kind of run-level note,
+        // read from the assembled report header the writers serialise (one source of truth).
+        String codetablesLine = codetablesLine(result.sections());
+        if (codetablesLine != null)
+        {
+            err.println(codetablesLine);
         }
 
         // Phase E: write report(s) — one file per requested format, all sharing the base name.
@@ -2780,6 +2891,15 @@ public final class CdiscValidate
         out.println("       --seed-overwrite            re-acquire everything, ignoring what the");
         out.println("                                   store already holds");
         out.println("       --seed-dry-run              report without touching the store");
+        out.println("       --codetables-dir <dir>      the folder of CDISC codetable mapping");
+        out.println("                                   files read into the store's codetables");
+        out.println("                                   (default: COREJ_CODETABLES_DIR /");
+        out.println("                                   -Dcorej.codetablesDir; none: the existing");
+        out.println("                                   store's codetables are carried forward,");
+        out.println(
+                "                                   --seed-overwrite drops them). Keep earlier");
+        out.println("                                   editions in the folder: only editions");
+        out.println("                                   dated on or before the bound CT apply.");
         out.println();
         out.println("External dictionaries:");
         out.println("       --dictionaries-dir <dir>    installed-dictionary store (default:");
@@ -2787,7 +2907,7 @@ public final class CdiscValidate
         out.println("                                   -Dcorej.dictionariesDir / ./dictionaries)");
         out.println("       --meddra-version <v>  --whodrug-version <v>  --loinc-version <v>");
         out.println("       --medrt-version <v>   --unii-version <v>     --neoplasm-version <v>");
-        out.println("       --snomed-version-select <v>");
+        out.println("       --hgnc-version <v>    --snomed-version-select <v>");
         out.println("                                   bind an installed dictionary version for");
         out.println("                                   this run. Precedence: these options, then");
         out.println("                                   the define.xml ExternalCodeList Version,");
@@ -2798,14 +2918,14 @@ public final class CdiscValidate
                 "                                   dictionary's rules (never a substitution).");
         out.println("       --install-dictionaries      install dictionaries into the store, then");
         out.println("                                   exit. With no inputs, downloads the");
-        out.println("                                   credential-free MED-RT, UNII and neoplasm");
-        out.println(
-                "                                   (so does a bare --medrt/--unii/--neoplasm).");
+        out.println("                                   credential-free MED-RT, UNII, neoplasm");
+        out.println("                                   and HGNC (so does a bare --medrt/--unii/");
+        out.println("                                   --neoplasm/--hgnc).");
         out.println("                                   Local vendor distributions:");
         out.println(
                 "                                   --meddra <dir> --whodrug <dir> --loinc <dir>");
         out.println("                                   --medrt <dir> --unii <dir> --snomed <dir>");
-        out.println("                                   --neoplasm <dir>");
+        out.println("                                   --neoplasm <dir> --hgnc <dir>");
         out.println("                                   Writes house format 2 (code labels for");
         out.println("                                   MedDRA / WHODrug); warns about format-1");
         out.println("                                   MedDRA / WHODrug files in the store.");
@@ -3021,6 +3141,20 @@ public final class CdiscValidate
                 description = "Report what seeding would write without writing anything.")
         boolean seedDryRun;
 
+        /**
+         * G-350: the CDISC codetables folder a {@code --seed-cache*} run reads into the store's
+         * codetables part. Resolved by {@link CdiscValidate#codetablesDir}; meaningful only in a
+         * seed run (elsewhere it joins the ignore note).
+         */
+        @Option(names = "--codetables-dir",
+                description = "With --seed-cache / --seed-cache-from-dir / --seed-cache-from-api: "
+                        + "the folder of CDISC codetable mapping files read into the store's "
+                        + "codetables. Default: COREJ_CODETABLES_DIR, -Dcorej.codetablesDir, else "
+                        + "none (the existing store's codetables are carried forward; "
+                        + "--seed-overwrite drops them).")
+        @Nullable
+        String codetablesDir;
+
         @Option(names = "--rules-dir")
         @Nullable
         String rulesDir;
@@ -3181,9 +3315,9 @@ public final class CdiscValidate
         @Option(names = "--install-dictionaries",
                 description = "Install dictionaries into the store, then exit (standalone "
                         + "maintenance mode; no validation input is read). With no input options, "
-                        + "downloads the credential-free MED-RT, UNII and neoplasm; local vendor "
-                        + "distributions come from --meddra/--whodrug/--loinc/--medrt/--unii/"
-                        + "--snomed/--neoplasm.")
+                        + "downloads the credential-free MED-RT, UNII, neoplasm and HGNC; local "
+                        + "vendor distributions come from --meddra/--whodrug/--loinc/--medrt/"
+                        + "--unii/--snomed/--neoplasm/--hgnc.")
         boolean installDictionaries;
 
         @Option(names = "--set-default",
@@ -3252,6 +3386,12 @@ public final class CdiscValidate
         @Nullable
         String neoplasmDir;
 
+        @Option(names = "--hgnc", arity = "0..1", fallbackValue = "",
+                description = "Directory holding genenames.org's hgnc_complete_set.txt (install "
+                        + "mode only); bare, downloads it from genenames.org.")
+        @Nullable
+        String hgncDir;
+
         /*
          * Per-type version selection for a validate run (D6): the highest-precedence source,
          * above a define.xml ExternalCodeList/@Version, which is above the store's
@@ -3297,6 +3437,12 @@ public final class CdiscValidate
         @Nullable
         String neoplasmVersion;
 
+        @Option(names = "--hgnc-version",
+                description = "Installed HGNC version (the yyyy-MM-dd of its newest "
+                        + "date_modified) to bind for this run.")
+        @Nullable
+        String hgncVersion;
+
         /**
          * The requested dictionary versions, keyed by lower-cased house type — what
          * {@code StudyValidationParams#dictionaryVersions()} carries into the store's selection
@@ -3312,6 +3458,7 @@ public final class CdiscValidate
             putVersion(out, "unii", uniiVersion);
             putVersion(out, "snomed", snomedVersionSelect);
             putVersion(out, "neoplasm", neoplasmVersion);
+            putVersion(out, "hgnc", hgncVersion);
             return out;
         }
 
@@ -3341,6 +3488,7 @@ public final class CdiscValidate
             putInput(out, "unii", uniiDir);
             putInput(out, "snomed", snomedDir);
             putInput(out, "neoplasm", neoplasmDir);
+            putInput(out, "hgnc", hgncDir);
             return out;
         }
 
@@ -3392,7 +3540,7 @@ public final class CdiscValidate
          * the pre-promotion behaviour (and Python-CLI compatibility) bit-for-bit.
          */
         private static final Set<String> INSTALLER_INPUT_NAMES = Set.of("--meddra", "--whodrug",
-                "--loinc", "--medrt", "--unii", "--snomed", "--neoplasm");
+                "--loinc", "--medrt", "--unii", "--snomed", "--neoplasm", "--hgnc");
 
         /**
          * Install-mode modifiers that are silent no-ops in a validate run — joined to the ignore
@@ -3403,6 +3551,13 @@ public final class CdiscValidate
                 "--skip-installed");
 
         /**
+         * Seed-mode inputs that are silent no-ops outside a {@code --seed-cache*} run (G-350) —
+         * joined to the ignore note there, so {@code --codetables-dir} on a validate run does not
+         * read as having loaded anything (the codetables are read at seed time only).
+         */
+        private static final Set<String> SEED_MODE_MODIFIER_NAMES = Set.of("--codetables-dir");
+
+        /**
          * The per-type version-<em>selection</em> options (D6): meaningful in a validate run,
          * silent no-ops in the two standalone maintenance modes — joined to the ignore note there,
          * so {@code --install-dictionaries --meddra-version 27.0} does not read as having bound
@@ -3410,7 +3565,7 @@ public final class CdiscValidate
          */
         private static final Set<String> VERSION_SELECT_NAMES = Set.of("--meddra-version",
                 "--whodrug-version", "--loinc-version", "--medrt-version", "--unii-version",
-                "--snomed-version-select", "--neoplasm-version");
+                "--snomed-version-select", "--neoplasm-version", "--hgnc-version");
 
         static Args parse(String[] argv)
         {
@@ -3686,7 +3841,8 @@ public final class CdiscValidate
                     .filter(n -> IGNORED_NAMES.contains(n)
                             || (!a.installDictionaries && INSTALLER_INPUT_NAMES.contains(n))
                             || (!a.installDictionaries && INSTALL_MODE_MODIFIER_NAMES.contains(n))
-                            || (maintenance && VERSION_SELECT_NAMES.contains(n)))
+                            || (maintenance && VERSION_SELECT_NAMES.contains(n))
+                            || (!seeding && SEED_MODE_MODIFIER_NAMES.contains(n)))
                     .distinct().toList();
             if (!ignoredUsed.isEmpty())
             {
