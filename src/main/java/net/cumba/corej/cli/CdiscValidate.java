@@ -23,7 +23,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
-import net.cumba.cdisc.metadata.store.MetadataProductCatalogue;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
 import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
 import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
@@ -1975,7 +1974,7 @@ public final class CdiscValidate
             // against the store the RUN resolves (-ca first, then the ambient configuration),
             // and only when a token actually needs the catalogue - a full-form key resolves
             // verbatim and must not be vetoed by a store the run will not read.
-            StoreFormatException oldFormat = MetadataProductCatalogue.configuredFrom(args.cache)
+            StoreFormatException oldFormat = ConfiguredProductCatalogue.configuredFrom(args.cache)
                     .storeFormatProblem();
             if (oldFormat != null)
             {

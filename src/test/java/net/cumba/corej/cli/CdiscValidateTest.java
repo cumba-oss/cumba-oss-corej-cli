@@ -488,12 +488,13 @@ class CdiscValidateTest
     /**
      * Review round 2 (M-MP), made DISCRIMINATING in round 3 (L1): the {@code -mp} pre-check and the
      * resolution read the store the RUN resolves ({@code -ca} first, then the ambient
-     * configuration), not {@code MetadataProductCatalogue.configured()}. The whole-invocation form
-     * of this test passed with the fix reverted, because {@code applyMetadataStoreConfiguration}
-     * publishes {@code -ca} into the very property tier the old call read - so this drives
-     * {@code resolveMetadataProducts} DIRECTLY, with the property tier pointing at an old-format
-     * store and {@code -ca} at a store of this format. Measured red with the two calls reverted to
-     * {@code configured()} / {@code resolveAllConfigured(tokens)} (§11.6).
+     * configuration), not {@code ConfiguredProductCatalogue.configured()}. The whole-invocation
+     * form of this test passed with the fix reverted, because
+     * {@code applyMetadataStoreConfiguration} publishes {@code -ca} into the very property tier the
+     * old call read - so this drives {@code resolveMetadataProducts} DIRECTLY, with the property
+     * tier pointing at an old-format store and {@code -ca} at a store of this format. Measured red
+     * with the two calls reverted to {@code configured()} / {@code resolveAllConfigured(tokens)}
+     * (§11.6).
      */
     @Test
     void resolveMetadataProducts_readsTheExplicitStoreNotTheAmbientOne() throws Exception
