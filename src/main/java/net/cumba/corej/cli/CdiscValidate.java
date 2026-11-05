@@ -2114,7 +2114,7 @@ public final class CdiscValidate
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
                 .datasetFilter(args.datasets).datasetDomainAliases(args.datasetDomains)
-                .datasetCdashScenarios(args.cdashScenarios)
+                .datasetCdashScenarioDeclarations(args.cdashScenarios)
                 .collectedDateTokens(collectedDateTokens(args.dateUnknownTokens))
                 .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
                 .dictionaryVersions(args.dictionaryVersions())
@@ -3193,14 +3193,17 @@ public final class CdiscValidate
         /**
          * {@code PLAN-corej-engine-cdash-scenarios} DS-D2 / DS-D5 (C-11): the run's declared
          * CDASHIG scenarios, {@code NAME=DOMAIN:SCENARIO}, repeatable — what
-         * {@code StudyValidationParams#datasetCdashScenarios()} carries.
+         * {@code StudyValidationParams#datasetCdashScenarios()} carries. Collected as given, not
+         * into a map: a map kept the last of two declarations of one dataset silently, and the
+         * builder now sees both and refuses them ({@code PLAN-corej-engine-cdash-scenarios} pack
+         * review L1).
          */
-        @Option(names = "--cdash-scenario", mapFallbackValue = "",
+        @Option(names = "--cdash-scenario",
                 description = "Declare the CDASHIG scenario a dataset was collected in (e.g. "
                         + "--cdash-scenario LB=LB:\"Central Processing\"), split at the first "
                         + "':'; repeatable. A scenario the run's CDASHIG lacks, or another domain "
                         + "than the dataset's, aborts the run.")
-        Map<String, String> cdashScenarios = new LinkedHashMap<>();
+        List<String> cdashScenarios = new ArrayList<>();
 
         /**
          * {@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13 (C-8): the run's unknown-part
@@ -3844,7 +3847,7 @@ public final class CdiscValidate
             // one dataset) fails here, before a local run AND before a remote request
             try
             {
-                StudyValidationParams.builder().datasetCdashScenarios(a.cdashScenarios);
+                StudyValidationParams.builder().datasetCdashScenarioDeclarations(a.cdashScenarios);
             }
             catch (IllegalArgumentException e)
             {

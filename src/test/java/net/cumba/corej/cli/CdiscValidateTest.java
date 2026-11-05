@@ -749,6 +749,28 @@ class CdiscValidateTest
 
 
     /**
+     * {@code PLAN-corej-engine-cdash-scenarios} pack review L1: one dataset declared into two
+     * scenarios by two {@code --cdash-scenario} options is a usage error naming both, exit 2 — the
+     * option was collected into a map, which kept the last declaration silently.
+     */
+    @Test
+    void run_cdashScenarioTwiceForOneDataset_returns2NamingBoth() throws Exception
+    {
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", "/tmp", "--cdash-scenario", "LB=LB:Central Processing", "--cdash-scenario",
+                "LB=LB:Local Processing"
+        }, cap.out, cap.err);
+        assertEquals(2, rc, cap.errAsString());
+        assertTrue(
+                cap.errAsString().contains("--cdash-scenario: dataset LB is declared in two"
+                        + " CDASH scenarios: LB:Central Processing and LB:Local Processing"),
+                cap.errAsString());
+    }
+
+
+    /**
      * P2 (C-11, DS-D5) end to end: a declared scenario on a run that binds no CDASHIG (an SDTMIG
      * package selection) aborts the run before any rule runs, exit 2, naming the declaration —
      * never a silently ignored option.
