@@ -1,7 +1,7 @@
 #!/bin/sh
 # Entrypoint for the coreJ CDISC CLI image.
 #
-# It prepares the five on-disk stores the engine resolves for itself, says once and
+# It prepares the four on-disk stores the engine resolves for itself, says once and
 # up front which of them are empty or absent, and then execs the launcher (so `java`
 # replaces this shell and stays PID 1; args flow through to CdiscValidate).
 #
