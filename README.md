@@ -285,6 +285,19 @@ and the report is written to `-o` as usual. `--remote-user` / `--remote-password
 `--remote-token` carry the credentials (`--remote-token` wins when both are set); each has a
 `-Dcorej.remote.*` system-property equivalent.
 
+### Dataset naming (`--dataset-domain`)
+
+A rule selects its datasets by CDISC domain (`Scope.Domains`), and `--` in a rule stands for the
+dataset's domain code. A run reads a dataset's domain from its row-0 `DOMAIN` cell, else from the
+Define-XML's declaration of it, else from its name. A CDASH collection export usually has no
+`DOMAIN` column, so **name each dataset by its domain code** (`ae.csv`, not `ae_export.csv`), or
+pass **`--dataset-domain NAME=DOMAIN`** (repeatable; `NAME` is the member name, case-blind, with or
+without its file extension): `--dataset-domain AE_EXPORT=AE` makes `AE_EXPORT` an AE dataset for
+every rule, including `--TERM` and the library reads. A row-0 `DOMAIN` cell and a Define-XML
+declaration win over it; a supplemental or relationship dataset (`SUPP…`, `SQ…`, an `RDOMAIN`
+column) is never aliased. An alias that names no member is a warning. Local mode only:
+`--remote` refuses it (exit 2) until the REST surface takes it.
+
 ## ⭐ The rule corpus is bundled
 
 **`rules/` and `rules-define/` ship FULL**, so a freshly unzipped bundle validates out of the box.

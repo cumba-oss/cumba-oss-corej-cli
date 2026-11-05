@@ -144,6 +144,11 @@ import picocli.CommandLine.ParseResult;
  *   -ds, --dataset &lt;name&gt;[,&lt;name&gt;...]      validate only these library members; the rest are
  *                                          registered as lazy references for cross-dataset rules
  *                                          (repeatable; values may be comma-separated)
+ *        --dataset-domain &lt;NAME&gt;=&lt;DOMAIN&gt;   the CDISC domain of a dataset whose name is not its
+ *                                          domain code and that has no DOMAIN column (a CDASH
+ *                                          export AE_EXPORT=AE); repeatable. A DOMAIN column and
+ *                                          a Define-XML declaration win over it. Refused with
+ *                                          --remote (exit 2).
  *   -rd, --reference-data &lt;path&gt;          additional reference library (a directory with a
  *                                          define.xml or a define.xml file directly). Members
  *                                          are visible to cross-dataset rules but never
@@ -659,6 +664,14 @@ public final class CdiscValidate
         {
             err.println("Error: --remote requires a local --data path (file or directory), "
                     + "not a URI. The server reads the uploaded files.");
+            return 2;
+        }
+        if (!args.datasetDomains.isEmpty())
+        {
+            // P5 (CE-Q3 (a)): the REST surface takes no alias map yet (a later feature plan); a
+            // run without it would select different rules, so it is refused, never dropped
+            err.println("Error: --dataset-domain is not supported in --remote mode yet (run "
+                    + "locally, or name each dataset by its CDISC domain code).");
             return 2;
         }
         if (args.outputFormats.stream().anyMatch("xlsx"::equalsIgnoreCase))
@@ -2071,8 +2084,9 @@ public final class CdiscValidate
                 .defineVersion(args.defineVersion).includeRules(args.includeRules)
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
-                .datasetFilter(args.datasets).ruleThreads(args.ruleThreads)
-                .dictionariesDir(args.dictionariesDir).dictionaryVersions(args.dictionaryVersions())
+                .datasetFilter(args.datasets).datasetDomainAliases(args.datasetDomains)
+                .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
+                .dictionaryVersions(args.dictionaryVersions())
                 // F2: -ca is the user's EXPLICIT store and travels on the params channel, the
                 // factory's top tier — above CDISC_METADATA_STORE. Publishing it only into
                 // cdisc.metadata.store (applyMetadataStoreConfiguration, which still runs: the
@@ -2892,6 +2906,14 @@ public final class CdiscValidate
                 "  -ds, --dataset <name>[,<name>..] validate only these library members (others");
         out.println(
                 "                                   become lazy references; repeatable, comma-sep)");
+        out.println("       --dataset-domain <NAME>=<DOMAIN>  the CDISC domain of a dataset whose");
+        out.println(
+                "                                   name is not its domain code and that has no");
+        out.println(
+                "                                   DOMAIN column (e.g. AE_EXPORT=AE); repeatable.");
+        out.println(
+                "                                   A DOMAIN column and a Define-XML declaration");
+        out.println("                                   win over it. Local mode only.");
         out.println(
                 "  -rd, --reference-data <path>     extra reference library (dir with define.xml");
         out.println(
@@ -3107,6 +3129,18 @@ public final class CdiscValidate
                 "-ds", "--dataset"
         }, split = ",")
         Set<String> datasets = new LinkedHashSet<>();
+
+        /**
+         * {@code PLAN-corej-engine-cdash-metadata} P5 (C-17, CE-Q3 (a)): the run's dataset → CDISC
+         * domain aliases, {@code NAME=DOMAIN}, repeatable — what
+         * {@code StudyValidationParams#datasetDomainAliases()} carries.
+         */
+        @Option(names = "--dataset-domain", mapFallbackValue = "",
+                description = "Declare the CDISC domain of a dataset whose name is not its "
+                        + "domain code and that has no DOMAIN column (e.g. --dataset-domain "
+                        + "AE_EXPORT=AE); repeatable. A DOMAIN column and a Define-XML "
+                        + "declaration win over it.")
+        Map<String, String> datasetDomains = new LinkedHashMap<>();
 
         @Option(names =
         {
@@ -3723,6 +3757,18 @@ public final class CdiscValidate
             // code fails here — before a local run AND before a remote request is built, so both
             // paths reject it alike. "-uc 'INDH, PROD'" used to reach the engine as one code and
             // would now exclude every rule that declares a use case.
+            // P5 (C-17): a malformed --dataset-domain fails here, before a local run AND before a
+            // remote request, with the parameter's own message (blank name or domain, two
+            // domains for one dataset)
+            try
+            {
+                StudyValidationParams.builder().datasetDomainAliases(a.datasetDomains);
+            }
+            catch (IllegalArgumentException e)
+            {
+                throw new UsageException("--dataset-domain: " + e.getMessage(), e);
+            }
+
             a.useCase = StudyValidationParams.normalizeUseCase(a.useCase);
             if (a.useCase != null && !StudyValidationParams.isWellFormedUseCase(a.useCase))
             {

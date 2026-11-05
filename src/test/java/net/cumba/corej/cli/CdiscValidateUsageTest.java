@@ -61,8 +61,12 @@ class CdiscValidateUsageTest
             "Extra violations are counted, not listed.",
             "That default is local; without -me, --remote", "uses the server's configured default.",
             "-ds, --dataset <name>[,<name>..]", "validate only these library members (others",
-            "become lazy references; repeatable, comma-sep)", "-rd, --reference-data <path>",
-            "extra reference library (dir with define.xml",
+            "become lazy references; repeatable, comma-sep)",
+            "--dataset-domain <NAME>=<DOMAIN>  the CDISC domain of a dataset whose",
+            "name is not its domain code and that has no",
+            "DOMAIN column (e.g. AE_EXPORT=AE); repeatable.",
+            "A DOMAIN column and a Define-XML declaration", "win over it. Local mode only.",
+            "-rd, --reference-data <path>", "extra reference library (dir with define.xml",
             "or define.xml directly); repeatable. Use to",
             "provide SDTM data when validating ADaM.", "-t,  --threads <n>",
             "rule worker threads per dataset (default 1;",
@@ -185,7 +189,9 @@ class CdiscValidateUsageTest
         // 168 since PLAN-corej-engine-sdtm-increment-gaps G-350 / G-355: the 8-line
         // --codetables-dir entry in the seeding block, and the credential-free download line names
         // HGNC (2 lines -> 3; --hgnc-version shares the --snomed-version-select line).
-        assertEquals(168, lineCount, "help banner line count changed: " + lineCount);
+        // 173 since PLAN-corej-engine-cdash-metadata P5 (C-17): the 5-line --dataset-domain entry
+        // after -ds / --dataset.
+        assertEquals(173, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

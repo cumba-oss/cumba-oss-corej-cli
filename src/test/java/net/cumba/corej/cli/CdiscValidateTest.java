@@ -589,6 +589,98 @@ class CdiscValidateTest
 
 
     /**
+     * {@code PLAN-corej-engine-cdash-metadata} P5 (C-17, CE-Q3 (a)): {@code --dataset-domain
+     * AE_EXPORT=AE} declares the CDISC domain of a CDASH export whose name is not its domain code
+     * and that has no {@code DOMAIN} column, so the rules scoped to {@code AE} run on it and
+     * {@code --TERM} is {@code AETERM}. Without the option the export is what its name says: no AE
+     * rule runs. Red-first: before P5 the option did not exist (exit 2, unknown option).
+     */
+    @Test
+    void run_endToEnd_datasetDomainAlias_runsTheDomainsRulesOnTheExport() throws Exception
+    {
+        Path source = Files.createDirectory(tempDir.resolve("cdash-" + System.nanoTime()));
+        Files.writeString(source.resolve("ae_export.csv"),
+                "STUDYID,SUBJID,AETERM\nS1,001,HEADACHE\nS1,002,NAUSEA\nS1,003,FEVER\n");
+        Path rulesDir = Files.createDirectory(tempDir.resolve("rules-alias-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "a1": {
+                      "Core": {"Id": "CORE-TEST-ALIAS"},
+                      "Scope": {"Domains": {"Include": ["AE"]}},
+                      "Check": {"expression": "AETERM == \\"NAUSEA\\""}
+                    },
+                    "a2": {
+                      "Core": {"Id": "CORE-TEST-ALIAS-DASH"},
+                      "Scope": {"Domains": {"Include": ["ALL"]}},
+                      "Check": {"expression": "--TERM == \\"NAUSEA\\""}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+
+        Path aliased = tempDir.resolve("aliased.json");
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", aliased.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("aliased.runtime.csv").toString(), "--dataset-domain",
+                "AE_EXPORT=AE"
+        }, cap.out, cap.err);
+        assertEquals(0, rc, cap.errAsString());
+        assertEquals(1, issueRows(aliased, "CORE-TEST-ALIAS", "ae_export.csv"),
+                "the AE-scoped rule ran on the aliased export and flagged the NAUSEA row");
+        assertEquals(1, issueRows(aliased, "CORE-TEST-ALIAS-DASH", "ae_export.csv"),
+                "--TERM resolved to AETERM");
+
+        Path plain = tempDir.resolve("plain.json");
+        Captured plainCap = capture();
+        assertEquals(0, OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", plain.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("plain.runtime.csv").toString()
+        }, plainCap.out, plainCap.err), plainCap.errAsString());
+        assertEquals(0, issueRows(plain, "CORE-TEST-ALIAS", "ae_export.csv"),
+                "control: without the alias AE_EXPORT is no AE dataset");
+        assertEquals(0, issueRows(plain, "CORE-TEST-ALIAS-DASH", "ae_export.csv"));
+    }
+
+
+    /** P5 (C-17): a {@code --dataset-domain} without {@code =DOMAIN} is a usage error, exit 2. */
+    @Test
+    void run_datasetDomainWithoutADomain_returns2() throws Exception
+    {
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", "/tmp", "--dataset-domain", "AE_EXPORT"
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc);
+        assertTrue(cap.errAsString().contains("--dataset-domain"), cap.errAsString());
+    }
+
+
+    /** P5 (C-17): one dataset aliased to two domains is a usage error naming it. */
+    @Test
+    void run_datasetDomainTwoDomainsForOneDataset_returns2() throws Exception
+    {
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", "/tmp", "--dataset-domain", "ae_export=AE", "--dataset-domain", "AE_EXPORT=CM"
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc);
+        assertTrue(cap.errAsString().contains("AE_EXPORT"), cap.errAsString());
+    }
+
+
+    /**
      * PLAN-report-conformance-fields P8: the report's conformance header states the cap the run
      * applied and the engine jar's own version. {@code -me 2} over a rule that flags all three DM
      * rows lists exactly two of them and says {@code "2"} / {@code "True"}; {@code -me 0} says

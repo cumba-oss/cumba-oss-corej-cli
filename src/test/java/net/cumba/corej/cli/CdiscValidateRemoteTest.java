@@ -306,6 +306,25 @@ class CdiscValidateRemoteTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-cdash-metadata} P5 (CE-Q3 (a)): the REST surface takes no dataset →
+     * domain alias map yet, and a run without it selects different rules — so
+     * {@code --dataset-domain} with {@code --remote} is refused (exit 2), never silently dropped.
+     */
+    @Test
+    void datasetDomainAliasRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "ae_export.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--dataset-domain", "AE_EXPORT=AE", "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code());
+        assertTrue(res.err().contains("--dataset-domain is not supported in --remote mode"),
+                res.err());
+    }
+
+
     @Test
     void xlsxFormatRejectedInRemoteMode(@TempDir Path tmp) throws Exception
     {
