@@ -135,26 +135,10 @@ if mkdir -p "$(dirname "$STORE")" 2>/dev/null; then :; else
 fi
 
 # ------------------------------------------------------------------
-# The CDISC Library web-API cache.
-#
-# ⚠ NOT the metadata store above. The only path that reads this directory is
-# --seed-cache-from-api, whose CDISC Library client caches its HTTP responses
-# here; no validation run (-vx included) calls the Library any more, and -ca does
-# not name it.
-#
-# The Dockerfile sets CDISC_API_CACHE to /app/api-cache so it lands on a directory
-# an operator can mount, NOT on the client's own default ~/.cdiscApiCache — which,
-# with this image's `useradd --home-dir /app`, is an image-layer path inside a
-# container that runs once and exits. Re-defaulted here as well so a `docker run`
-# against a stripped environment behaves the same, and exported so the JVM sees it
-# either way.
+# No CDISC Library web-API cache any more: --seed-cache-from-api reads and writes
+# no response cache, so CDISC_API_CACHE is neither defaulted nor created here; a
+# value an operator still passes is read by no seed.
 # ------------------------------------------------------------------
-API_CACHE="${CDISC_API_CACHE:-/app/api-cache}"
-export CDISC_API_CACHE="$API_CACHE"
-if mkdir -p "$API_CACHE" 2>/dev/null; then :; else
-    echo "warning: cannot create $API_CACHE for the CDISC Library API cache;" \
-        "--seed-cache-from-api will re-fetch every Library response from the network" >&2
-fi
 
 # ------------------------------------------------------------------
 # External dictionaries.

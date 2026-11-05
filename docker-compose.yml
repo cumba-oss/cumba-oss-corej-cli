@@ -71,7 +71,6 @@ services:
       #     instead of degrading to the loud per-rule SKIP.
       #     -ca / --cache on the command line still outranks the env setting. ---
       CDISC_METADATA_STORE: "${CDISC_METADATA_STORE:-/data/metadata/metadata-cache.zip}"
-      CDISC_API_CACHE: "${CDISC_API_CACHE:-/data/api-cache}"
       COREJ_DICTIONARIES_DIR: "${COREJ_DICTIONARIES_DIR:-/data/dictionaries}"
       # --- extra JVM options, e.g. -Xmx2g (auto-applied by the JVM) ---
       JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-}"
@@ -79,7 +78,7 @@ services:
       # Host bind mount: studies + report output are browsable at the repo-root
       # ./corej-data. Must be owned by uid 1000 — see the header comment.
       # ONE mount, holding everything that must outlive a `run --rm` container:
-      # the study and its report, plus metadata/, api-cache/ and dictionaries/ (the
+      # the study and its report, plus metadata/ and dictionaries/ (the
       # env above) and the rules-define/ the entrypoint seeds here. All of it
       # visible and manageable on the host — a named volume would hide it under
       # /var/lib/docker and need `docker volume rm` to reset.

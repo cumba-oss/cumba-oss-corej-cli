@@ -435,10 +435,13 @@ run.sh --seed-cache --codetables-dir /path/to/codetables
   rules and says how to re-seed. Keep earlier codetable editions in the folder: only editions dated
   on or before the bound CT package apply.
 
-⚠ `CDISC_API_CACHE` is a different thing and is **not** the store: it is the HTTP response cache
-of the CDISC Library client, and the only path that reads it is `--seed-cache-from-api`. No
-validation run calls the Library any more — `-vx` reads its CT and Library metadata from the
-store like every other check.
+`--seed-cache-from-api` reads the live CDISC Library with the key of `CDISC_API_KEY` /
+`-Dcdisc.library.api.key` and sends every request to the Library: **no response cache** is read or
+written, so a re-seed picks up new CT packages and revised products. `CDISC_API_CACHE` is no longer
+read by any seed. The base URL (`CDISC_API_URL` / `-Dcdisc.library.api.url`) must be `https`;
+another one is refused before the key is sent, with exit code 1 like every other seed failure. No
+validation run calls the Library — `-vx` reads its CT and Library metadata from the store like
+every other check.
 
 `--install-dictionaries` converts each raw distribution into the store's house format and exits:
 with no inputs it downloads the credential-free MED-RT, UNII, neoplasm and HGNC sets; `--meddra <dir>`,

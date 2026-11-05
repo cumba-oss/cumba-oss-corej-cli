@@ -360,6 +360,55 @@ class CdiscValidateSeedCacheTest
     }
 
 
+    /**
+     * PLAN-feature-seed-from-cdisc-api SD-21: an API seed refuses a non-https base URL before the
+     * key is sent - exit code 1, as every other seed failure, the store untouched, the key in no
+     * output. A fake key; the real environment is only asked whether it would override the test.
+     */
+    @Test
+    void fromApiWithAnHttpBaseUrlFailsWithExitCodeOneAndSendsNothing(@TempDir Path root)
+        throws Exception
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("CDISC_API_KEY") == null && System.getenv("CDISC_API_URL") == null,
+                "the environment's key or URL would override the test's");
+        String fake = "fake-key-for-tests-only";
+        String savedKey = System.getProperty("cdisc.library.api.key");
+        String savedUrl = System.getProperty("cdisc.library.api.url");
+        System.setProperty("cdisc.library.api.key", fake);
+        System.setProperty("cdisc.library.api.url", "http://127.0.0.1:1/api/");
+        try
+        {
+            Run run = invoke("--seed-cache-from-api", "-ca",
+                    root.resolve("metadata-cache.zip").toString());
+
+            assertEquals(1, run.exitCode(), run.err());
+            assertTrue(run.err().contains("metadata store seeding failed"), run.err());
+            assertTrue(run.err().contains("is not https"), run.err());
+            assertFalse((run.out() + run.err()).contains(fake), "the key is never printed");
+            assertFalse(Files.exists(root.resolve("metadata-cache.zip")), run.err());
+        }
+        finally
+        {
+            restoreProperty("cdisc.library.api.key", savedKey);
+            restoreProperty("cdisc.library.api.url", savedUrl);
+        }
+    }
+
+
+    private static void restoreProperty(String aName, String aSaved)
+    {
+        if (aSaved == null)
+        {
+            System.clearProperty(aName);
+        }
+        else
+        {
+            System.setProperty(aName, aSaved);
+        }
+    }
+
+
     @Test
     void aMissingPickleDirectoryFailsWithExitCodeOne(@TempDir Path root) throws Exception
     {

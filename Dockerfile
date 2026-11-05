@@ -104,8 +104,8 @@ COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 # directory, and creating store directories in there would be rude. Mount what you
 # want to keep:
 #   docker run --rm -v corej-rules:/app/rules -v corej-dicts:/app/dictionaries \
-#              -v corej-metadata:/app/metadata -v corej-api-cache:/app/api-cache …
-# The compose stack instead points all five at subdirectories of its own
+#              -v corej-metadata:/app/metadata …
+# The compose stack instead points all four at subdirectories of its own
 # ./corej-data bind mount, where there is nothing to pollute.
 #
 # Precedence comes from the bundle's .conf: COREJ_* environment > -D system
@@ -157,21 +157,14 @@ ENV COREJ_DICTIONARIES_DIR=/app/dictionaries
 # malformed archive instead of degrading cleanly.
 ENV CDISC_METADATA_STORE=/app/metadata/metadata-cache.zip
 
-# The CDISC Library web-API cache — a DIRECTORY of cached HTTP responses. ⚠ It is
-# NOT the metadata store above: the only path that reads it is
-# `--seed-cache-from-api`, whose CDISC Library client caches its responses here.
-# No validation run (`-vx` included) calls the Library any more.
-# ⚠⚠ Without this ENV the client's own default applies, ~/.cdiscApiCache, which
-# with --home-dir /app resolves to /app/.cdiscApiCache — an IMAGE-LAYER path in a
-# container that runs once and exits, so every API seed would re-fetch from the
-# network. Mount it to keep it:
-#   docker run --rm -v corej-api-cache:/app/api-cache <image> --seed-cache-from-api …
-ENV CDISC_API_CACHE=/app/api-cache
+# No CDISC_API_CACHE: a seed from the CDISC Library (--seed-cache-from-api) reads and
+# writes no response cache - every request goes to the Library - so there is nothing
+# to mount for it.
 
 # /data is the conventional mount point for the study under validation and for the
 # report output: CWD-relative inputs/outputs (the default CORE-Report-<ts>.json and
 # its runtime CSV) land here, on the caller's bind mount.
-RUN mkdir -p /data /app/rules /app/rules-define /app/dictionaries /app/api-cache /app/metadata \
+RUN mkdir -p /data /app/rules /app/rules-define /app/dictionaries /app/metadata \
  && chmod +x /app/dist/run.sh /app/docker-entrypoint.sh \
  && chown -R corej:corej /app /data
 
