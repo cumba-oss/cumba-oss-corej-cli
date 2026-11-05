@@ -63,6 +63,14 @@ class CdiscValidateHelpersTest
                         + " codetables folder",
                 CdiscValidate.codetablesLine(
                         ReportSections.fromExportDocument(Map.of("Conformance_Details", header))));
+        // PLAN-engine-corpus-unowned-gaps UG-4 (U-24): the newer-build state the engine's header
+        // arm writes is printed as it stands — both revisions, no re-seed remedy
+        header.put("Codetables", net.cumba.corej.core.exec.CodetableAnswer.NEWER_READER + "2 > 1)");
+        assertEquals(
+                "Codetables: the metadata store's codetables were written by a newer build (reader"
+                        + " revision 2 > 1)",
+                CdiscValidate.codetablesLine(
+                        ReportSections.fromExportDocument(Map.of("Conformance_Details", header))));
     }
 
 
