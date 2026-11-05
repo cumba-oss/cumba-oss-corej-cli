@@ -434,8 +434,8 @@ public final class CdiscValidate
      */
     static int mainExitCode(String[] args) throws Exception
     {
-        // The dataviewer's net.cumba.license.LicenseGate call was stripped on copy — Apache 2.0
-        // OSS distribution, no license gate.
+        // The dataviewer's net.cumba.license.LicenseGate call was stripped on copy: OSS
+        // distribution, no licence gate.
         loadLoggingConfiguration(CdiscValidate.class.getResourceAsStream("/logging.properties"),
                 System.err);
         return run(args, System.out, System.err);
