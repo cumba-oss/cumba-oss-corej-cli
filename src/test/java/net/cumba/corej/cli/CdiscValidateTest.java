@@ -725,6 +725,68 @@ class CdiscValidateTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-cdash-scenarios} P2 (C-11, DS-D2): a {@code --cdash-scenario} value
+     * that is no {@code DOMAIN:SCENARIO} is a usage error naming the option, exit 2.
+     */
+    @Test
+    void run_cdashScenarioMalformed_returns2() throws Exception
+    {
+        for (String bad : new String[]
+        {
+                "LB=Central Processing", "LB=LB:", "LB=:Central Processing"
+        })
+        {
+            Captured cap = capture();
+            int rc = OfflineCli.run(new String[]
+            {
+                    "-d", "/tmp", "--cdash-scenario", bad
+            }, cap.out, cap.err);
+            assertEquals(2, rc, bad);
+            assertTrue(cap.errAsString().contains("--cdash-scenario"), cap.errAsString());
+        }
+    }
+
+
+    /**
+     * P2 (C-11, DS-D5) end to end: a declared scenario on a run that binds no CDASHIG (an SDTMIG
+     * package selection) aborts the run before any rule runs, exit 2, naming the declaration —
+     * never a silently ignored option.
+     */
+    @Test
+    void run_cdashScenarioOnARunWithoutCdashig_aborts2() throws Exception
+    {
+        Path source = Files.createDirectory(tempDir.resolve("cdash-sc-" + System.nanoTime()));
+        Files.writeString(source.resolve("lb.csv"), "STUDYID,SUBJID,LBREFID\nS1,001,R1\n");
+        Path rulesDir = Files.createDirectory(tempDir.resolve("rules-sc-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "s1": {
+                      "Core": {"Id": "CORE-TEST-SCN"},
+                      "Scope": {"Domains": {"Include": ["LB"]}},
+                      "Check": {"expression": "not empty(LBREFID)"}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", tempDir.resolve("sc.json").toString(), "-rp",
+                "sdtmig-3-4", "-mp", "sdtmig/3-4", "--rules-dir", rulesDir.toString(),
+                "--cdash-scenario", "LB=LB:Central Processing"
+        }, cap.out, cap.err);
+        assertEquals(2, rc, cap.errAsString());
+        assertTrue(
+                cap.errAsString().contains(
+                        "--cdash-scenario LB=LB:Central Processing: the run" + " binds no CDASHIG"),
+                cap.errAsString());
+    }
+
+
     /** P5 (C-17): a {@code --dataset-domain} without {@code =DOMAIN} is a usage error, exit 2. */
     @Test
     void run_datasetDomainWithoutADomain_returns2() throws Exception

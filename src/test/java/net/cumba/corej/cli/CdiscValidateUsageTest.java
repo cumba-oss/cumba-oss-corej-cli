@@ -66,6 +66,10 @@ class CdiscValidateUsageTest
             "name is not its domain code and that has no",
             "DOMAIN column (e.g. AE_EXPORT=AE); repeatable.",
             "A DOMAIN column and a Define-XML declaration", "win over it. Local mode only.",
+            "--cdash-scenario <NAME>=<DOMAIN>:<SCENARIO>  the CDASHIG scenario a",
+            "dataset was collected in (split at the first",
+            "':'; the store's exact name); repeatable. An",
+            "unknown scenario or another domain aborts.", "Local mode only.",
             "--date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an",
             "unknown day, month or year of a collected date",
             "read with format= (PART day, month or year);",
@@ -198,7 +202,9 @@ class CdiscValidateUsageTest
         // after -ds / --dataset.
         // 179 since PLAN-corej-engine-cdash-dates-scenarios P1 (C-8): the 6-line
         // --date-unknown-token entry after --dataset-domain.
-        assertEquals(179, lineCount, "help banner line count changed: " + lineCount);
+        // 184 since PLAN-corej-engine-cdash-scenarios P2 (C-11): the 5-line --cdash-scenario entry
+        // before --date-unknown-token.
+        assertEquals(184, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

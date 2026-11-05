@@ -149,6 +149,12 @@ import picocli.CommandLine.ParseResult;
  *                                          export AE_EXPORT=AE); repeatable. A DOMAIN column and
  *                                          a Define-XML declaration win over it. Refused with
  *                                          --remote (exit 2).
+ *        --cdash-scenario &lt;NAME&gt;=&lt;DOMAIN&gt;:&lt;SCENARIO&gt;  the CDASHIG scenario a dataset was
+ *                                          collected in (split at the first ':'; the scenario
+ *                                          name exactly as the store spells it); repeatable. A
+ *                                          scenario the run's CDASHIG lacks, or a domain other
+ *                                          than the dataset's, aborts (exit 2). Refused with
+ *                                          --remote (exit 2).
  *        --date-unknown-token &lt;PART&gt;=&lt;TOKEN&gt;[,...]  the run's tokens for an unknown day, month
  *                                          or year of a collected date read with format=
  *                                          (PART is day, month or year); repeatable, each
@@ -677,6 +683,15 @@ public final class CdiscValidate
             // run without it would select different rules, so it is refused, never dropped
             err.println("Error: --dataset-domain is not supported in --remote mode yet (run "
                     + "locally, or name each dataset by its CDISC domain code).");
+            return 2;
+        }
+        if (!args.cdashScenarios.isEmpty())
+        {
+            // PLAN-corej-engine-cdash-scenarios DS-D5: the REST surface takes no declared
+            // scenarios yet; a run without them places datasets differently, so it is refused,
+            // never dropped
+            err.println("Error: --cdash-scenario is not supported in --remote mode yet (run "
+                    + "locally).");
             return 2;
         }
         if (!args.dateUnknownTokens.isEmpty())
@@ -2099,6 +2114,7 @@ public final class CdiscValidate
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
                 .datasetFilter(args.datasets).datasetDomainAliases(args.datasetDomains)
+                .datasetCdashScenarios(args.cdashScenarios)
                 .collectedDateTokens(collectedDateTokens(args.dateUnknownTokens))
                 .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
                 .dictionaryVersions(args.dictionaryVersions())
@@ -2929,6 +2945,14 @@ public final class CdiscValidate
         out.println(
                 "                                   A DOMAIN column and a Define-XML declaration");
         out.println("                                   win over it. Local mode only.");
+        out.println("       --cdash-scenario <NAME>=<DOMAIN>:<SCENARIO>  the CDASHIG scenario a");
+        out.println(
+                "                                   dataset was collected in (split at the first");
+        out.println(
+                "                                   ':'; the store's exact name); repeatable. An");
+        out.println(
+                "                                   unknown scenario or another domain aborts.");
+        out.println("                                   Local mode only.");
         out.println("       --date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an");
         out.println(
                 "                                   unknown day, month or year of a collected date");
@@ -3165,6 +3189,18 @@ public final class CdiscValidate
                         + "AE_EXPORT=AE); repeatable. A DOMAIN column and a Define-XML "
                         + "declaration win over it.")
         Map<String, String> datasetDomains = new LinkedHashMap<>();
+
+        /**
+         * {@code PLAN-corej-engine-cdash-scenarios} DS-D2 / DS-D5 (C-11): the run's declared
+         * CDASHIG scenarios, {@code NAME=DOMAIN:SCENARIO}, repeatable — what
+         * {@code StudyValidationParams#datasetCdashScenarios()} carries.
+         */
+        @Option(names = "--cdash-scenario", mapFallbackValue = "",
+                description = "Declare the CDASHIG scenario a dataset was collected in (e.g. "
+                        + "--cdash-scenario LB=LB:\"Central Processing\"), split at the first "
+                        + "':'; repeatable. A scenario the run's CDASHIG lacks, or another domain "
+                        + "than the dataset's, aborts the run.")
+        Map<String, String> cdashScenarios = new LinkedHashMap<>();
 
         /**
          * {@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13 (C-8): the run's unknown-part
@@ -3803,6 +3839,16 @@ public final class CdiscValidate
             catch (IllegalArgumentException e)
             {
                 throw new UsageException("--dataset-domain: " + e.getMessage(), e);
+            }
+            // DS-D2 (C-11): a malformed --cdash-scenario (no ':', a blank part, two scenarios for
+            // one dataset) fails here, before a local run AND before a remote request
+            try
+            {
+                StudyValidationParams.builder().datasetCdashScenarios(a.cdashScenarios);
+            }
+            catch (IllegalArgumentException e)
+            {
+                throw new UsageException("--cdash-scenario: " + e.getMessage(), e);
             }
             // DS-D13 (C-8): a malformed --date-unknown-token fails here, before a local run AND
             // before a remote request (an unknown part, a token holding a separator)

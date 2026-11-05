@@ -298,6 +298,28 @@ declaration win over it; a supplemental or relationship dataset (`SUPP…`, `SQ�
 column) is never aliased. An alias that names no member is a warning. Local mode only:
 `--remote` refuses it (exit 2) until the REST surface takes it.
 
+### CDASHIG scenarios (`--cdash-scenario`)
+
+Some CDASHIG domains come as several scenarios, each with its own field table (EG *Central
+Reading*, *Local Reading*, *Central Reading with Investigator Assessment*; LB *Central Processing*,
+*Local Processing*; …), and a rule may be scoped to one of them (`Scope.Scenarios`). A run places a
+dataset in a scenario from its columns when it carries every field that tells that scenario apart;
+otherwise such a rule is SKIPPED with *scenario not inferable*, naming the missing fields. Pass
+**`--cdash-scenario NAME=DOMAIN:SCENARIO`** (repeatable; `NAME` is the member name, case-blind,
+with or without its file extension) to declare it:
+
+```bash
+run.sh ... --cdash-scenario LB=LB:"Central Processing" --cdash-scenario EG=EG:"Local Reading"
+```
+
+The value splits at the **first** `:` (a scenario name may contain one), and the scenario is the
+metadata store's exact, case-sensitive name. A declaration wins over the columns. The run aborts
+(exit 2) when it binds no CDASHIG, when the dataset's domain is not `DOMAIN`, or when the bound
+CDASHIG version has no such scenario (the message lists the domain's scenarios); a value without
+`:`, a blank part, or one dataset declared into two scenarios is a usage error (exit 2). A
+declaration that names no member is a warning. Local mode only: `--remote` refuses it (exit 2)
+until the REST surface takes it.
+
 ### Collected dates (`--date-unknown-token`)
 
 A CDASH rule reads a collected date through the keyword `format=` — `date(AESTDAT,

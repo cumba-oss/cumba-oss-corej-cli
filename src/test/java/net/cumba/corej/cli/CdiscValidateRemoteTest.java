@@ -326,6 +326,26 @@ class CdiscValidateRemoteTest
 
 
     /**
+     * {@code PLAN-corej-engine-cdash-scenarios} P2 (C-11, DS-D5): the REST surface takes no
+     * declared scenarios yet, and a run without them places data sets differently — so
+     * {@code --cdash-scenario} with {@code --remote} is refused (exit 2), never silently dropped.
+     */
+    @Test
+    void cdashScenarioRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "lb.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--cdash-scenario", "LB=LB:Central Processing", "-o",
+                tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code());
+        assertTrue(res.err().contains("--cdash-scenario is not supported in --remote mode"),
+                res.err());
+    }
+
+
+    /**
      * {@code PLAN-corej-engine-cdash-dates-scenarios} P1 (C-8, DS-D13): the REST surface takes no
      * collected-date token sets yet, so {@code --date-unknown-token} with {@code --remote} is
      * refused (exit 2), never silently dropped.
