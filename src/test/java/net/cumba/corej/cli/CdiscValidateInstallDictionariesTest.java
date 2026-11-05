@@ -974,8 +974,11 @@ class CdiscValidateInstallDictionariesTest
 
     /**
      * PLAN-dictionary-backed-formats B4: the install mode names every MedDRA / WHODrug version
-     * still in house format 1 (no decodes section) — one line each; format-2 files and the other
-     * types (whose format-1 files already decode) are never named.
+     * still in house format 1 (no decodes section) — one line each; the other types (whose format-1
+     * files already decode) are never named. PLAN-engine-corpus-unowned-gaps UG-D3: a MedDRA file
+     * of house format 2 is named too (no LLT level, so no LLT checks), with the remedy that is not
+     * swallowed by {@code --skip-installed}; a format-2 WHODrug file and a format-3 MedDRA file are
+     * not.
      */
     @Test
     void houseFormat1MeddraAndWhodrugFilesAreNamed_oneLineEach(@TempDir Path aStore)
@@ -983,17 +986,21 @@ class CdiscValidateInstallDictionariesTest
     {
         writeHouse(aStore, "meddra", "26.0", "{\"type\":\"meddra\",\"levels\":{}}");
         writeHouse(aStore, "meddra", "27.1", "{\"type\":\"meddra\",\"house_format\":2}");
+        writeHouse(aStore, "meddra", "28.0", "{\"type\":\"meddra\",\"house_format\":3}");
         writeHouse(aStore, "whodrug", "SEP_2020", "{\"type\":\"whodrug\"}");
+        writeHouse(aStore, "whodrug", "SEP_2024", "{\"type\":\"whodrug\",\"house_format\":2}");
         writeHouse(aStore, "loinc", "2.80", "{\"type\":\"loinc\"}");
 
         java.util.List<String> warnings = CdiscValidate.houseFormat1Warnings(aStore);
 
-        assertEquals(2, warnings.size(), warnings.toString());
+        assertEquals(3, warnings.size(), warnings.toString());
         assertTrue(
                 warnings.get(0).startsWith(
                         "meddra 26.0 is house format 1 — re-install it " + "(--meddra <dir>)"),
                 warnings.toString());
-        assertTrue(warnings.get(1).startsWith("whodrug SEP_2020 is house format 1"),
+        assertEquals("meddra 27.1 is house format 2: no LLT checks — re-install it (--meddra <dir>,"
+                + " without --skip-installed)", warnings.get(1));
+        assertTrue(warnings.get(2).startsWith("whodrug SEP_2020 is house format 1"),
                 warnings.toString());
         assertEquals(java.util.List.of(),
                 CdiscValidate.houseFormat1Warnings(aStore.resolve("no-such-store")));

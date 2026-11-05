@@ -78,6 +78,7 @@ class CdiscValidateUsageTest
             "dated on or before the bound CT apply.", "External dictionaries:",
             "--dictionaries-dir <dir>", "installed-dictionary store (default:",
             "--hgnc-version <v>", "--snomed-version-select <v>", "--install-dictionaries",
+            "Writes house format 3 (code labels for", "MedDRA / WHODrug, MedDRA LLT); warns about",
             "--set-default", "--skip-installed", "--dry-run", "Java-only extras:",
             "--rules-dir <dir>", "rules directory", "--rules-file <file>",
             "extra rule package file (repeatable)", "--runtime-report <file>",

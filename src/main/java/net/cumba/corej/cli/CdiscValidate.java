@@ -1533,11 +1533,16 @@ public final class CdiscValidate
      */
     private static final List<String> LABELLED_CODE_TYPES = List.of("meddra", "whodrug");
 
+    /** The type whose house format 3 adds the LLT hierarchy levels (UG-D3). */
+    private static final String MEDDRA = "meddra";
+
     /**
      * PLAN-dictionary-backed-formats B4: one line per installed MedDRA / WHODrug version still in
-     * house format 1 — the installer writes format 2 now, whose {@code decodes} carry the labels of
-     * their code columns (for a reader that shows them); validation verdicts are the same either
-     * way.
+     * house format 1 — the installer writes format 2 or later, whose {@code decodes} carry the
+     * labels of their code columns (for a reader that shows them); validation verdicts are the same
+     * either way. PLAN-engine-corpus-unowned-gaps UG-D3: one line too per MedDRA version in house
+     * format 2 — format 3 adds the LLT levels, without which the LLT checks SKIP; the line says to
+     * re-install without {@code --skip-installed}, which leaves an installed version as it is.
      *
      * @param aStore
      *            the store the install mode wrote to.
@@ -1576,12 +1581,21 @@ public final class CdiscValidate
                     }
                     try
                     {
-                        if (HouseDictionaryReader.readHeader(file)
-                                .houseFormat() < ValueMapDictionary.HOUSE_FORMAT_2)
+                        int houseFormat = HouseDictionaryReader.readHeader(file).houseFormat();
+                        if (houseFormat < ValueMapDictionary.HOUSE_FORMAT_2)
                         {
                             out.add(type + " " + versionDir.getFileName() + " is house format 1 — "
                                     + "re-install it (--" + type + " <dir>) to add the code "
                                     + "labels of house format 2");
+                        }
+                        else if (MEDDRA.equals(type)
+                                && houseFormat < ValueMapDictionary.HOUSE_FORMAT_3)
+                        {
+                            // UG-D3: no LLT level, so no LLT checks; --skip-installed would leave
+                            // the file as it is, so the remedy says so
+                            out.add(type + " " + versionDir.getFileName() + " is house format "
+                                    + houseFormat + ": no LLT checks — re-install it (--" + type
+                                    + " <dir>, without --skip-installed)");
                         }
                     }
                     catch (IOException | RuntimeException ex)
@@ -2943,9 +2957,11 @@ public final class CdiscValidate
                 "                                   --meddra <dir> --whodrug <dir> --loinc <dir>");
         out.println("                                   --medrt <dir> --unii <dir> --snomed <dir>");
         out.println("                                   --neoplasm <dir> --hgnc <dir>");
-        out.println("                                   Writes house format 2 (code labels for");
-        out.println("                                   MedDRA / WHODrug); warns about format-1");
-        out.println("                                   MedDRA / WHODrug files in the store.");
+        out.println("                                   Writes house format 3 (code labels for");
+        out.println(
+                "                                   MedDRA / WHODrug, MedDRA LLT); warns about");
+        out.println(
+                "                                   older MedDRA / WHODrug files in the store.");
         out.println("       --set-default               rebind an existing manifest selection to");
         out.println("                                   the version being installed, also one");
         out.println("                                   already in the store (a deliberate act)");
