@@ -117,6 +117,8 @@ class CdiscValidateSeedCacheTest
         Path dir = Files.createDirectories(aRoot.resolve("codetables"));
         CodetableWorkbooks.ddShaped().write(dir.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
         Files.writeString(dir.resolve("notes.txt"), "not a codetable");
+        // a workbook whose name is no mapping file: reported, never opened (CD-1, owner 2026-11-05)
+        Files.writeString(dir.resolve("Codes.xlsx"), "not a workbook");
         return dir;
     }
 
@@ -153,8 +155,10 @@ class CdiscValidateSeedCacheTest
                 + folder.toAbsolutePath() + ": DD@2023-06-30"), run.err());
         assertTrue(
                 run.err().contains(
-                        "  codetables: not a codetable mapping file, ignored: " + "notes.txt"),
+                        "  codetables: not a codetable mapping file, ignored: " + "Codes.xlsx"),
                 run.err());
+        // CD-1 (a): a file that is no workbook at all is not considered, so not reported
+        assertFalse(run.err().contains("notes.txt"), run.err());
     }
 
 
