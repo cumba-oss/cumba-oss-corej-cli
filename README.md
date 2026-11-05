@@ -298,6 +298,19 @@ declaration win over it; a supplemental or relationship dataset (`SUPP…`, `SQ�
 column) is never aliased. An alias that names no member is a warning. Local mode only:
 `--remote` refuses it (exit 2) until the REST surface takes it.
 
+### Collected dates (`--date-unknown-token`)
+
+A CDASH rule reads a collected date through the keyword `format=` — `date(AESTDAT,
+format="DD-MON-YYYY")`, `is_complete_date(MBDAT, format="DD-MON-YYYY")` — and an unknown part of
+such a date is written with a sponsor's token (`UN-JAN-2020`). CDASHIG states no such token, so the
+tokens are a house convention with lenient defaults: day `UN`, `UNK`; month `UN`, `UNK`; year
+`UNK`, `UNKN`, all read case-insensitively. Pass **`--date-unknown-token PART=TOKEN[,TOKEN…]`**
+(`PART` is `day`, `month` or `year`; repeatable) to state the study's own convention: each part
+named replaces that part's defaults (`--date-unknown-token day=UN` reads `UNK-JAN-2020` as
+unreadable), the parts not named keep theirs, and an empty value (`day=`) leaves a part without an
+unknown token. A token is a word without `-`, a space or `:`; anything else is a usage error
+(exit 2). Local mode only: `--remote` refuses it (exit 2) until the REST surface takes it.
+
 ## ⭐ The rule corpus is bundled
 
 **`rules/` and `rules-define/` ship FULL**, so a freshly unzipped bundle validates out of the box.

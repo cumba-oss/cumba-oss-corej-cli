@@ -66,6 +66,11 @@ class CdiscValidateUsageTest
             "name is not its domain code and that has no",
             "DOMAIN column (e.g. AE_EXPORT=AE); repeatable.",
             "A DOMAIN column and a Define-XML declaration", "win over it. Local mode only.",
+            "--date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an",
+            "unknown day, month or year of a collected date",
+            "read with format= (PART day, month or year);",
+            "repeatable; replaces that part's defaults",
+            "(day UN,UNK; month UN,UNK; year UNK,UNKN).", "Local mode only.",
             "-rd, --reference-data <path>", "extra reference library (dir with define.xml",
             "or define.xml directly); repeatable. Use to",
             "provide SDTM data when validating ADaM.", "-t,  --threads <n>",
@@ -191,7 +196,9 @@ class CdiscValidateUsageTest
         // HGNC (2 lines -> 3; --hgnc-version shares the --snomed-version-select line).
         // 173 since PLAN-corej-engine-cdash-metadata P5 (C-17): the 5-line --dataset-domain entry
         // after -ds / --dataset.
-        assertEquals(173, lineCount, "help banner line count changed: " + lineCount);
+        // 179 since PLAN-corej-engine-cdash-dates-scenarios P1 (C-8): the 6-line
+        // --date-unknown-token entry after --dataset-domain.
+        assertEquals(179, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

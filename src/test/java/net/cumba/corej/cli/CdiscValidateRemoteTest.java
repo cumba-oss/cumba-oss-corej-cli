@@ -325,6 +325,25 @@ class CdiscValidateRemoteTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-cdash-dates-scenarios} P1 (C-8, DS-D13): the REST surface takes no
+     * collected-date token sets yet, so {@code --date-unknown-token} with {@code --remote} is
+     * refused (exit 2), never silently dropped.
+     */
+    @Test
+    void dateUnknownTokenRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-unknown-token", "day=UN", "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code());
+        assertTrue(res.err().contains("--date-unknown-token is not supported in --remote mode"),
+                res.err());
+    }
+
+
     @Test
     void xlsxFormatRejectedInRemoteMode(@TempDir Path tmp) throws Exception
     {

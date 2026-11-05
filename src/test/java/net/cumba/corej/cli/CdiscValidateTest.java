@@ -650,6 +650,81 @@ class CdiscValidateTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-cdash-dates-scenarios} P1 (C-8, DS-D13):
+     * {@code --date-unknown-token} carries the run's sponsor convention to the collected-date
+     * reader — {@code UNK-JAN-2020} is a partial date under the default day tokens {@code {UN,
+     * UNK}} and unreadable when the run declares {@code day=UN}, so the same rule flags it in one
+     * run and not in the other.
+     */
+    @Test
+    void run_endToEnd_dateUnknownToken_isTheRunsConvention() throws Exception
+    {
+        Path source = Files.createDirectory(tempDir.resolve("cdash-dates-" + System.nanoTime()));
+        Files.writeString(source.resolve("mb.csv"),
+                "STUDYID,DOMAIN,SUBJID,MBDAT\nS1,MB,001,UNK-JAN-2020\nS1,MB,002,15-JAN-2020\n");
+        Path rulesDir = Files.createDirectory(tempDir.resolve("rules-dates-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "p1": {
+                      "Core": {"Id": "CORE-TEST-PARTIAL"},
+                      "Scope": {"Domains": {"Include": ["MB"]}},
+                      "Check": {"expression":
+                        "is_partial_date(MBDAT, format=\\"DD-MON-YYYY\\")"}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+
+        Path lenient = tempDir.resolve("lenient.json");
+        Captured cap = capture();
+        assertEquals(0, OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", lenient.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("lenient.runtime.csv").toString()
+        }, cap.out, cap.err), cap.errAsString());
+        assertEquals(1, issueRows(lenient, "CORE-TEST-PARTIAL", "mb.csv"),
+                "UNK is a default day token: UNK-JAN-2020 is partial");
+
+        Path strict = tempDir.resolve("strict.json");
+        Captured strictCap = capture();
+        assertEquals(0, OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", strict.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("strict.runtime.csv").toString(), "--date-unknown-token", "day=UN"
+        }, strictCap.out, strictCap.err), strictCap.errAsString());
+        assertEquals(0, issueRows(strict, "CORE-TEST-PARTIAL", "mb.csv"),
+                "with day=UN the value is unreadable, so it is no partial date");
+    }
+
+
+    /**
+     * P1 (C-8): an unknown part or an unusable token is a usage error naming the option, exit 2.
+     */
+    @Test
+    void run_dateUnknownTokenMalformed_returns2() throws Exception
+    {
+        for (String bad : new String[]
+        {
+                "week=UN", "day=U-N"
+        })
+        {
+            Captured cap = capture();
+            int rc = OfflineCli.run(new String[]
+            {
+                    "-d", "/tmp", "--date-unknown-token", bad
+            }, cap.out, cap.err);
+            assertEquals(2, rc, bad);
+            assertTrue(cap.errAsString().contains("--date-unknown-token"), cap.errAsString());
+        }
+    }
+
+
     /** P5 (C-17): a {@code --dataset-domain} without {@code =DOMAIN} is a usage error, exit 2. */
     @Test
     void run_datasetDomainWithoutADomain_returns2() throws Exception

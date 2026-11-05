@@ -149,6 +149,11 @@ import picocli.CommandLine.ParseResult;
  *                                          export AE_EXPORT=AE); repeatable. A DOMAIN column and
  *                                          a Define-XML declaration win over it. Refused with
  *                                          --remote (exit 2).
+ *        --date-unknown-token &lt;PART&gt;=&lt;TOKEN&gt;[,...]  the run's tokens for an unknown day, month
+ *                                          or year of a collected date read with format=
+ *                                          (PART is day, month or year); repeatable, each
+ *                                          replacing that part's defaults (day UN,UNK; month
+ *                                          UN,UNK; year UNK,UNKN). Refused with --remote (exit 2).
  *   -rd, --reference-data &lt;path&gt;          additional reference library (a directory with a
  *                                          define.xml or a define.xml file directly). Members
  *                                          are visible to cross-dataset rules but never
@@ -672,6 +677,15 @@ public final class CdiscValidate
             // run without it would select different rules, so it is refused, never dropped
             err.println("Error: --dataset-domain is not supported in --remote mode yet (run "
                     + "locally, or name each dataset by its CDISC domain code).");
+            return 2;
+        }
+        if (!args.dateUnknownTokens.isEmpty())
+        {
+            // PLAN-corej-engine-cdash-dates-scenarios DS-D13: the REST surface takes no token sets
+            // yet (E9's follow-up feature plan); a run without them reads collected dates by the
+            // server's defaults, so it is refused, never dropped
+            err.println("Error: --date-unknown-token is not supported in --remote mode yet (run "
+                    + "locally).");
             return 2;
         }
         if (args.outputFormats.stream().anyMatch("xlsx"::equalsIgnoreCase))
@@ -2085,6 +2099,7 @@ public final class CdiscValidate
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
                 .datasetFilter(args.datasets).datasetDomainAliases(args.datasetDomains)
+                .collectedDateTokens(collectedDateTokens(args.dateUnknownTokens))
                 .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
                 .dictionaryVersions(args.dictionaryVersions())
                 // F2: -ca is the user's EXPLICIT store and travels on the params channel, the
@@ -2914,6 +2929,15 @@ public final class CdiscValidate
         out.println(
                 "                                   A DOMAIN column and a Define-XML declaration");
         out.println("                                   win over it. Local mode only.");
+        out.println("       --date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an");
+        out.println(
+                "                                   unknown day, month or year of a collected date");
+        out.println(
+                "                                   read with format= (PART day, month or year);");
+        out.println("                                   repeatable; replaces that part's defaults");
+        out.println(
+                "                                   (day UN,UNK; month UN,UNK; year UNK,UNKN).");
+        out.println("                                   Local mode only.");
         out.println(
                 "  -rd, --reference-data <path>     extra reference library (dir with define.xml");
         out.println(
@@ -3141,6 +3165,18 @@ public final class CdiscValidate
                         + "AE_EXPORT=AE); repeatable. A DOMAIN column and a Define-XML "
                         + "declaration win over it.")
         Map<String, String> datasetDomains = new LinkedHashMap<>();
+
+        /**
+         * {@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13 (C-8): the run's unknown-part
+         * tokens of collected dates, {@code PART=TOKEN[,TOKEN…]}, repeatable — what
+         * {@code StudyValidationParams#collectedDateTokens()} carries; a part not named keeps its
+         * lenient default (DS-Q1 (a)).
+         */
+        @Option(names = "--date-unknown-token", mapFallbackValue = "",
+                description = "The run's tokens for an unknown day, month or year of a collected "
+                        + "date read with format= (e.g. --date-unknown-token day=UN); "
+                        + "repeatable, each replacing that part's defaults.")
+        Map<String, String> dateUnknownTokens = new LinkedHashMap<>();
 
         @Option(names =
         {
@@ -3768,6 +3804,16 @@ public final class CdiscValidate
             {
                 throw new UsageException("--dataset-domain: " + e.getMessage(), e);
             }
+            // DS-D13 (C-8): a malformed --date-unknown-token fails here, before a local run AND
+            // before a remote request (an unknown part, a token holding a separator)
+            try
+            {
+                collectedDateTokens(a.dateUnknownTokens);
+            }
+            catch (IllegalArgumentException e)
+            {
+                throw new UsageException("--date-unknown-token: " + e.getMessage(), e);
+            }
 
             a.useCase = StudyValidationParams.normalizeUseCase(a.useCase);
             if (a.useCase != null && !StudyValidationParams.isWellFormedUseCase(a.useCase))
@@ -3956,6 +4002,35 @@ public final class CdiscValidate
         }
     }
 
+    /**
+     * The run's unknown-part tokens from {@code --date-unknown-token PART=TOKEN[,TOKEN…]}: each
+     * named part's comma-separated tokens replace its default (an empty value leaves the part
+     * without an unknown token); the parts not named keep the lenient defaults (DS-Q1 (a)).
+     *
+     * @param parts
+     *            part name → comma-separated tokens
+     * @return the token sets
+     * @throws IllegalArgumentException
+     *             for an unknown part or an unusable token
+     */
+    static net.cumba.corej.core.expr.eval.CollectedDateTokens collectedDateTokens(
+            Map<String, String> parts)
+    {
+        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
+        for (Map.Entry<String, String> e : parts.entrySet())
+        {
+            Set<String> words = new LinkedHashSet<>();
+            for (String w : e.getValue().split(",", -1))
+            {
+                if (!w.isBlank())
+                {
+                    words.add(w);
+                }
+            }
+            tokens = tokens.with(e.getKey().strip(), words);
+        }
+        return tokens;
+    }
 
     static final class UsageException extends RuntimeException
     {

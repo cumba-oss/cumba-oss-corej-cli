@@ -387,10 +387,26 @@ class BlankCellFormatIndependenceTest
     {
         List<FileInfo> registered = DataTableProviderFactory.getFactory().getFileInfos();
 
+        // A supplier with an EMPTY file extension reads no file format — an API, catalog or store
+        // source (OSB, the CDISC API, Databricks, the metadata-store suppliers of manager-local,
+        // FileInfo.createFor("", …)) — so it has no blank-cell FILE behaviour to pin here. It is
+        // dropped from the roster, and only it: every dropped entry is asserted to have an empty
+        // extension, so the filter cannot hide a real format (PLAN-corej-engine-cdash-dates-
+        // scenarios lane E9b, coordinator 2026-11-05: the CLI was the first classpath to carry
+        // such a supplier, and the TreeSet {""} printed as "[]").
+        List<FileInfo> noFileFormat = registered.stream()//
+                .filter(fi -> fi.getFileExtension().isEmpty())//
+                .toList();
+        assertTrue(noFileFormat.stream().allMatch(fi -> fi.getFileExtension().isEmpty()),
+                "only a supplier with an empty file extension is dropped: " + noFileFormat);
         Set<String> registeredExtensions = registered.stream()//
+                .filter(fi -> !noFileFormat.contains(fi))//
                 .map(FileInfo::getFileExtension)//
                 .map(e -> e.toLowerCase(Locale.ROOT))//
                 .collect(Collectors.toCollection(TreeSet::new));
+        assertTrue(registeredExtensions.stream().noneMatch(String::isBlank),
+                "a blank but non-empty extension is no file format either — name it here: "
+                        + registeredExtensions);
 
         // Positive control: prove provider discovery actually found providers on this classpath, so
         // an empty registration list cannot make the assertion below vacuously true.
