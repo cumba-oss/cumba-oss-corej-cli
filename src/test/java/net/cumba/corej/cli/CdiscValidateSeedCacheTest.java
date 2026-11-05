@@ -396,6 +396,51 @@ class CdiscValidateSeedCacheTest
     }
 
 
+    /**
+     * T2 review H1 of PLAN-feature-seed-from-cdisc-api: a configured key carrying an invisible
+     * character (U+200B, U+FEFF) is refused before any request - exit code 1, the refusal named,
+     * the key in no output, no store. Before, the JDK's HTTP client refused the header with the
+     * whole key in its message, which this command printed. The https base URL points at a port
+     * nothing listens on, so a request that was made would fail differently. Fake keys only; the
+     * real environment is only asked whether it would override the test.
+     */
+    @Test
+    void fromApiWithAnInvisibleCharacterInTheKeyIsRefusedWithoutPrintingIt(@TempDir Path root)
+        throws Exception
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("CDISC_API_KEY") == null && System.getenv("CDISC_API_URL") == null,
+                "the environment's key or URL would override the test's");
+        String savedKey = System.getProperty("cdisc.library.api.key");
+        String savedUrl = System.getProperty("cdisc.library.api.url");
+        System.setProperty("cdisc.library.api.url", "https://127.0.0.1:1/api/");
+        try
+        {
+            for (String key : new String[]
+            {
+                    "SENTINEL-HEAD\u200BSENTINEL-TAIL", "\uFEFFSENTINEL-HEAD-SENTINEL-TAIL"
+            })
+            {
+                System.setProperty("cdisc.library.api.key", key);
+                Run run = invoke("--seed-cache-from-api", "-ca",
+                        root.resolve("metadata-cache.zip").toString());
+
+                assertEquals(1, run.exitCode(), run.err());
+                assertTrue(run.err().contains("metadata store seeding failed"), run.err());
+                assertTrue(run.err().contains("visible ASCII"), run.err());
+                assertFalse((run.out() + run.err()).contains("SENTINEL"),
+                        "the key is never printed");
+                assertFalse(Files.exists(root.resolve("metadata-cache.zip")), run.err());
+            }
+        }
+        finally
+        {
+            restoreProperty("cdisc.library.api.key", savedKey);
+            restoreProperty("cdisc.library.api.url", savedUrl);
+        }
+    }
+
+
     private static void restoreProperty(String aName, String aSaved)
     {
         if (aSaved == null)
