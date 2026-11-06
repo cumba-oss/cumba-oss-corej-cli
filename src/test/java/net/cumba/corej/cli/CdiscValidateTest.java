@@ -740,8 +740,9 @@ class CdiscValidateTest
         });
         net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = CdiscValidate
                 .collectedDateTokens(a.dateUnknownTokens);
-        assertEquals(List.of("UNK", "UN"), List.copyOf(tokens.day()), "day: both values, merged");
-        assertEquals(List.of("UNK", "UNKN"), List.copyOf(tokens.month()));
+        // a part's tokens are a set (their order is not part of the contract)
+        assertEquals(java.util.Set.of("UNK", "UN"), tokens.day(), "day: both values, merged");
+        assertEquals(java.util.Set.of("UNK", "UNKN"), tokens.month());
         assertEquals(net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT.year(),
                 tokens.year(), "a part not named keeps its default");
     }
