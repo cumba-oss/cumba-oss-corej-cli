@@ -487,8 +487,14 @@ newest `date_modified` (`--hgnc-version <yyyy-MM-dd>` binds one), and `-Dcorej.d
 overrides the download URL. The code lives in the shared module
 `cumba-oss-datatable-dictionary` (package `net.cumba.datatable.dictionary.convert`).
 
-- **It writes house format 2** — the `decodes` section gives MedDRA and WHODrug code levels their
-  names. No rule reads it, so findings are the same for format 1 and format 2 files.
+- **It writes house format 3**, one format for every type — format 2's `decodes` section gives
+  MedDRA and WHODrug code levels their names (MedDRA's code↔term pair rules read `decodes.PTCD`),
+  format 3 adds MedDRA's `LLT` / `LLTCD` hierarchy levels. Findings therefore depend on a MedDRA
+  file's format: below format 2 the code↔term pair rules SKIP, below format 3 the hierarchy rules
+  reading `--LLT` / `--LLTCD` SKIP with *"its house file was installed before house format 3 —
+  re-install the MedDRA dictionary"*. Re-install that MedDRA version **without** `--skip-installed`
+  (a skip of such a file says so: *"house format 2: no LLT checks; re-install without
+  --skip-installed"*).
 - ⚠ **A house-format-1 MedDRA / WHODrug file in the store prints one WARNING** per file
   (`meddra 27.0 is house format 1 — re-install it (--meddra <dir>) …`). Re-run the install with that
   version's distribution to rewrite it; an unreadable file is reported and the rest still listed.

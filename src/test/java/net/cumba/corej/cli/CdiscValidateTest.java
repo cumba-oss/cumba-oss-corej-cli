@@ -726,6 +726,48 @@ class CdiscValidateTest
 
 
     /**
+     * E9b T2 review L2: {@code --date-unknown-token} is repeatable, and a part named again ADDS its
+     * tokens (a part's tokens are a set) — picocli's map option kept only the last value of a
+     * repeated part. A part's name is matched ignoring case, as the engine reads it.
+     */
+    @Test
+    void dateUnknownToken_aRepeatedPartMergesItsTokens()
+    {
+        CdiscValidate.Args a = CdiscValidate.Args.parse(new String[]
+        {
+                "-d", "/tmp", "--date-unknown-token", "day=UNK", "--date-unknown-token", "DAY=UN",
+                "--date-unknown-token", "month=UNK,UNKN"
+        });
+        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = CdiscValidate
+                .collectedDateTokens(a.dateUnknownTokens);
+        assertEquals(List.of("UNK", "UN"), List.copyOf(tokens.day()), "day: both values, merged");
+        assertEquals(List.of("UNK", "UNKN"), List.copyOf(tokens.month()));
+        assertEquals(net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT.year(),
+                tokens.year(), "a part not named keeps its default");
+    }
+
+
+    /**
+     * The twin of E9b L2 on {@code --dataset-domain}: the same dataset named twice with two domains
+     * is a usage error — picocli's map option kept the last silently, so the builder's conflict
+     * check never saw the first.
+     */
+    @Test
+    void run_datasetDomainTheSameNameTwiceWithTwoDomains_returns2() throws Exception
+    {
+        Captured cap = capture();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", "/tmp", "--dataset-domain", "AE_EXPORT=AE", "--dataset-domain", "AE_EXPORT=CM"
+        }, cap.out, cap.err);
+
+        assertEquals(2, rc);
+        assertTrue(cap.errAsString().contains("AE_EXPORT") && cap.errAsString().contains("CM"),
+                cap.errAsString());
+    }
+
+
+    /**
      * {@code PLAN-corej-engine-cdash-scenarios} P2 (C-11, DS-D2): a {@code --cdash-scenario} value
      * that is no {@code DOMAIN:SCENARIO} is a usage error naming the option, exit 2.
      */

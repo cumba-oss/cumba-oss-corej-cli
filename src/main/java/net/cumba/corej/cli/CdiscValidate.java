@@ -2113,7 +2113,8 @@ public final class CdiscValidate
                 .defineVersion(args.defineVersion).includeRules(args.includeRules)
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
-                .datasetFilter(args.datasets).datasetDomainAliases(args.datasetDomains)
+                .datasetFilter(args.datasets)
+                .datasetDomainAliases(datasetDomainAliases(args.datasetDomains))
                 .datasetCdashScenarioDeclarations(args.cdashScenarios)
                 .collectedDateTokens(collectedDateTokens(args.dateUnknownTokens))
                 .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
@@ -3183,12 +3184,12 @@ public final class CdiscValidate
          * domain aliases, {@code NAME=DOMAIN}, repeatable — what
          * {@code StudyValidationParams#datasetDomainAliases()} carries.
          */
-        @Option(names = "--dataset-domain", mapFallbackValue = "",
+        @Option(names = "--dataset-domain",
                 description = "Declare the CDISC domain of a dataset whose name is not its "
                         + "domain code and that has no DOMAIN column (e.g. --dataset-domain "
                         + "AE_EXPORT=AE); repeatable. A DOMAIN column and a Define-XML "
                         + "declaration win over it.")
-        Map<String, String> datasetDomains = new LinkedHashMap<>();
+        List<String> datasetDomains = new ArrayList<>();
 
         /**
          * {@code PLAN-corej-engine-cdash-scenarios} DS-D2 / DS-D5 (C-11): the run's declared
@@ -3211,11 +3212,12 @@ public final class CdiscValidate
          * {@code StudyValidationParams#collectedDateTokens()} carries; a part not named keeps its
          * lenient default (DS-Q1 (a)).
          */
-        @Option(names = "--date-unknown-token", mapFallbackValue = "",
+        @Option(names = "--date-unknown-token",
                 description = "The run's tokens for an unknown day, month or year of a collected "
                         + "date read with format= (e.g. --date-unknown-token day=UN); "
-                        + "repeatable, each replacing that part's defaults.")
-        Map<String, String> dateUnknownTokens = new LinkedHashMap<>();
+                        + "repeatable: a part named again adds its tokens, and the tokens of a "
+                        + "named part replace its defaults.")
+        List<String> dateUnknownTokens = new ArrayList<>();
 
         @Option(names =
         {
@@ -3837,7 +3839,8 @@ public final class CdiscValidate
             // domains for one dataset)
             try
             {
-                StudyValidationParams.builder().datasetDomainAliases(a.datasetDomains);
+                StudyValidationParams.builder()
+                        .datasetDomainAliases(datasetDomainAliases(a.datasetDomains));
             }
             catch (IllegalArgumentException e)
             {
@@ -4054,31 +4057,73 @@ public final class CdiscValidate
     /**
      * The run's unknown-part tokens from {@code --date-unknown-token PART=TOKEN[,TOKEN…]}: each
      * named part's comma-separated tokens replace its default (an empty value leaves the part
-     * without an unknown token); the parts not named keep the lenient defaults (DS-Q1 (a)).
+     * without an unknown token); the parts not named keep the lenient defaults (DS-Q1 (a)). A part
+     * named again ADDS its tokens — a part's tokens are a set, matched by part name ignoring case
+     * as the engine reads it (E9b T2 review L2: picocli's map option kept only the last value).
      *
-     * @param parts
-     *            part name → comma-separated tokens
+     * @param declarations
+     *            the {@code PART=TOKEN[,TOKEN…]} values as given ({@code PART} alone: no token)
      * @return the token sets
      * @throws IllegalArgumentException
      *             for an unknown part or an unusable token
      */
     static net.cumba.corej.core.expr.eval.CollectedDateTokens collectedDateTokens(
-            Map<String, String> parts)
+            List<String> declarations)
     {
-        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
-        for (Map.Entry<String, String> e : parts.entrySet())
+        Map<String, Set<String>> byPart = new LinkedHashMap<>();
+        for (String d : declarations)
         {
-            Set<String> words = new LinkedHashSet<>();
-            for (String w : e.getValue().split(",", -1))
+            int eq = d.indexOf('=');
+            String part = (eq < 0 ? d : d.substring(0, eq)).strip();
+            Set<String> words = byPart.computeIfAbsent(part.toLowerCase(Locale.ROOT),
+                    _ -> new LinkedHashSet<>());
+            for (String w : (eq < 0 ? "" : d.substring(eq + 1)).split(",", -1))
             {
                 if (!w.isBlank())
                 {
                     words.add(w);
                 }
             }
-            tokens = tokens.with(e.getKey().strip(), words);
+        }
+        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
+        for (Map.Entry<String, Set<String>> e : byPart.entrySet())
+        {
+            tokens = tokens.with(e.getKey(), e.getValue());
         }
         return tokens;
+    }
+
+
+    /**
+     * The run's {@code --dataset-domain NAME=DOMAIN} declarations as the alias map
+     * {@code StudyValidationParams.Builder#datasetDomainAliases} takes, split at the first
+     * {@code =} ({@code NAME} alone: a blank domain, which the builder refuses). One name declared
+     * twice with two domains is refused here — the twin of E9b T2 review L2: picocli's map option
+     * kept the last silently, so the builder's conflict check never saw the first.
+     *
+     * @param declarations
+     *            the {@code NAME=DOMAIN} values as given
+     * @return name → domain, in order
+     * @throws IllegalArgumentException
+     *             when one name is declared with two domains (letter case aside)
+     */
+    static Map<String, String> datasetDomainAliases(List<String> declarations)
+    {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String d : declarations)
+        {
+            int eq = d.indexOf('=');
+            String name = eq < 0 ? d : d.substring(0, eq);
+            String domain = eq < 0 ? "" : d.substring(eq + 1);
+            String earlier = out.putIfAbsent(name, domain);
+            if (earlier != null && !earlier.strip().equalsIgnoreCase(domain.strip()))
+            {
+                throw new IllegalArgumentException(
+                        "dataset " + name.strip() + " is aliased to two domains: " + earlier.strip()
+                                + " and " + domain.strip());
+            }
+        }
+        return out;
     }
 
     static final class UsageException extends RuntimeException
