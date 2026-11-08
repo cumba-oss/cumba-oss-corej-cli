@@ -2246,10 +2246,21 @@ public final class CdiscValidate
      * ({@code .json} / {@code .xlsx} / {@code .xls}) stripped — so every requested format is
      * written from the same stem with only the extension swapped. Falls back to the timestamped
      * default name when {@code --output} is not given.
+     *
+     * <p>
+     * A request that names no file is refused here too, not only at parse time: a blank one
+     * resolves to the working directory, whose name would become the report stem and put the
+     * reports into its parent - a path nobody named.
+     * </p>
      */
-    private static Path resolveOutputBase(@Nullable String output)
+    static Path resolveOutputBase(@Nullable String output)
     {
-        Path raw = Path.of(output != null ? output : defaultOutputName()).toAbsolutePath();
+        String requested = output != null ? output : defaultOutputName();
+        if (!namesAFile(requested))
+        {
+            throw new UsageException(outputRefusal(requested));
+        }
+        Path raw = Path.of(requested).toAbsolutePath();
         String name = fileName(raw);
         String lower = name.toLowerCase(Locale.ROOT);
         for (String ext : KNOWN_REPORT_EXTENSIONS)
@@ -2335,10 +2346,15 @@ public final class CdiscValidate
     /**
      * Whether {@code -o} names a file the reports can be written beside: it has a file name that is
      * not {@code .} or {@code ..}, and something is left of it once a known report extension is
-     * stripped ({@link #resolveOutputBase}).
+     * stripped ({@link #resolveOutputBase}). A blank value names nothing: {@code Path.of("")} is
+     * the working directory, and its name is not a report name.
      */
     static boolean namesAFile(String aOutput)
     {
+        if (aOutput.isBlank())
+        {
+            return false;
+        }
         String name = fileName(Path.of(aOutput).toAbsolutePath());
         if (name.isEmpty() || ".".equals(name) || "..".equals(name))
         {
@@ -2353,6 +2369,13 @@ public final class CdiscValidate
             }
         }
         return true;
+    }
+
+
+    /** The usage error for an {@code -o} that names no file; a blank value is named as such. */
+    private static String outputRefusal(String aOutput)
+    {
+        return "--output must name a file, not " + (aOutput.isBlank() ? "a blank value" : aOutput);
     }
 
 
@@ -3867,11 +3890,12 @@ public final class CdiscValidate
 
             // -o names the report file (its stem for every format). A root has no file name, so
             // "-o /" used to write ".json" and ".runtime.csv" into the working directory; "-o ."
-            // wrote "<cwd>/..json", and "-o out/.json" (an empty stem) "<parent>/out.json" -
-            // paths nobody named. Refused here, before a local run AND before a remote request.
-            if (a.output != null && !a.output.isBlank() && !namesAFile(a.output))
+            // wrote "<cwd>/..json", "-o out/.json" (an empty stem) "<parent>/out.json", and a
+            // blank "-o" (once skipped here) "<parent of cwd>/<cwd-name>.json" - paths nobody
+            // named. Refused here, before a local run AND before a remote request.
+            if (a.output != null && !namesAFile(a.output))
             {
-                throw new UsageException("--output must name a file, not " + a.output);
+                throw new UsageException(outputRefusal(a.output));
             }
 
             // A typed -mp that names nothing must not be silently equivalent to omitting it -

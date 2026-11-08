@@ -1563,6 +1563,93 @@ class CdiscValidateTest
     }
 
 
+    /**
+     * A blank {@code -o} names no file. It used to pass the "--output must name a file" guard
+     * (which skipped blank values), and {@code Path.of("").toAbsolutePath()} is the working
+     * directory, so its name became the report stem: the report and the runtime CSV landed in the
+     * PARENT of the working directory as {@code <cwd-name>.json} / {@code <cwd-name>.runtime.csv} -
+     * a path nobody named (found as a stray {@code cumba-corej-cli.json} beside the module). The
+     * run is one that succeeds with a real {@code -o}, so only the refusal stops it; it is a usage
+     * error, and nothing new appears in the working directory or its parent.
+     */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings =
+    {
+            "", "  "
+    })
+    void run_aBlankOutput_isAUsageError_andWritesNothing(String aOutput) throws Exception
+    {
+        Path source = makeSourceFolderWithCsv();
+        Path rulesDir = Files.createDirectory(tempDir.resolve("blank-o-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "u1": {
+                      "id": "u1",
+                      "Core": {"Id": "CORE-BLANKO-001"},
+                      "Check": {"expression": "var_exists(\\"USUBJID\\")"}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+
+        Path cwd = Path.of("").toAbsolutePath();
+        Path parent = cwd.getParent();
+        java.util.Set<Path> cwdBefore = listing(cwd);
+        java.util.Set<Path> parentBefore = parent != null ? listing(parent) : java.util.Set.of();
+        Captured cap = capture();
+        int rc;
+        java.util.Set<Path> appeared = new java.util.TreeSet<>();
+        try
+        {
+            // no --runtime-report: the runtime CSV is derived from the same (blank) stem
+            rc = OfflineCli.run(new String[]
+            {
+                    "-d", source.toString(), "-rp", "sdtmig-3-4", "-mp", "sdtmig/3-4",
+                    "--rules-dir", rulesDir.toString(), "-o", aOutput
+            }, cap.out, cap.err);
+        }
+        finally
+        {
+            appeared.addAll(listing(cwd));
+            appeared.removeAll(cwdBefore);
+            if (parent != null)
+            {
+                java.util.Set<Path> parentNew = listing(parent);
+                parentNew.removeAll(parentBefore);
+                appeared.addAll(parentNew);
+            }
+            // clean up only what this run can have written: files named after the cwd's stem
+            String stem = cwd.getFileName() != null ? cwd.getFileName().toString() + "." : "";
+            for (Path p : appeared)
+            {
+                if (!stem.isEmpty() && p.getFileName().toString().startsWith(stem)
+                        && Files.isRegularFile(p))
+                {
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
+        String stderr = cap.errAsString();
+        assertEquals(2, rc, stderr);
+        assertTrue(stderr.contains("Error: --output must name a file, not a blank value"), stderr);
+        assertEquals(java.util.Set.of(), java.util.Set.copyOf(appeared),
+                "a refused -o must write nothing in the working directory or its parent");
+    }
+
+
+    /** The entries of {@code aDir} (not recursive), as a mutable set. */
+    private static java.util.Set<Path> listing(Path aDir) throws java.io.IOException
+    {
+        try (var stream = Files.list(aDir))
+        {
+            return stream.collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        }
+    }
+
+
     /** Deletes every {@code CORE-Report-*.json} in {@code aDir}; returns how many it deleted. */
     private static int deleteDefaultNamedReports(Path aDir) throws java.io.IOException
     {

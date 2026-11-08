@@ -943,7 +943,9 @@ class CdiscValidateHelpersTest
     @Test
     void namesAFile_refusesWhatLeavesNoReportName()
     {
-        for (String bad : List.of(".", "..", "out/.", "out/.json", "out/.XLSX", "out/.v2.json"))
+        // and a blank value: Path.of("") is the working directory, whose name is not a report name
+        for (String bad : List.of(".", "..", "out/.", "out/.json", "out/.XLSX", "out/.v2.json", "",
+                "  "))
         {
             assertFalse(CdiscValidate.namesAFile(bad), bad);
         }
@@ -952,6 +954,26 @@ class CdiscValidateHelpersTest
         {
             assertTrue(CdiscValidate.namesAFile(good), good);
         }
+    }
+
+
+    /**
+     * Defence in depth below the parse-time guard: the output stem itself refuses a request that
+     * names no file (an explicit blank {@code -o}, or an empty default name), so no caller can
+     * resolve the working directory's name as a report stem and write into its parent.
+     */
+    @Test
+    void resolveOutputBase_refusesARequestThatNamesNoFile()
+    {
+        for (String bad : List.of("", "  ", "out/.json", "."))
+        {
+            CdiscValidate.UsageException e = assertThrows(CdiscValidate.UsageException.class,
+                    () -> CdiscValidate.resolveOutputBase(bad), bad);
+            assertTrue(e.getMessage().startsWith("--output must name a file"), e.getMessage());
+        }
+        Path base = CdiscValidate.resolveOutputBase("out/report.v2.json");
+        assertEquals("report", base.getFileName().toString());
+        assertEquals(Path.of("out").toAbsolutePath(), base.getParent());
     }
 
 
