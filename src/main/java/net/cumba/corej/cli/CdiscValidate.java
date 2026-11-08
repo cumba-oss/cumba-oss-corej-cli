@@ -160,6 +160,17 @@ import picocli.CommandLine.ParseResult;
  *                                          (PART is day, month or year); repeatable, each
  *                                          replacing that part's defaults (day UN,UNK; month
  *                                          UN,UNK; year UNK,UNKN). Refused with --remote (exit 2).
+ *        --date-month-names &lt;NAME&gt;,...  the study's 12 local-language month names, January
+ *                                          first, read beside the English abbreviations by a
+ *                                          collected date read with format= and by
+ *                                          date_from_parts; repeatable, one table each. A table
+ *                                          of another size, or a name naming two months, aborts
+ *                                          (exit 2). Refused with --remote (exit 2).
+ *        --date-layout &lt;LAYOUT&gt;           a collected-date layout the study declares (DD, MM
+ *                                          or MON, YYYY in any order between two of - / .,
+ *                                          e.g. DD.MM.YYYY), read beside DD-MON-YYYY;
+ *                                          repeatable. A value two layouts read as two dates is
+ *                                          unreadable. Refused with --remote (exit 2).
  *   -rd, --reference-data &lt;path&gt;          additional reference library (a directory with a
  *                                          define.xml or a define.xml file directly). Members
  *                                          are visible to cross-dataset rules but never
@@ -701,6 +712,16 @@ public final class CdiscValidate
             // server's defaults, so it is refused, never dropped
             err.println("Error: --date-unknown-token is not supported in --remote mode yet (run "
                     + "locally).");
+            return 2;
+        }
+        if (!args.dateMonthNames.isEmpty() || !args.dateLayouts.isEmpty())
+        {
+            // PLAN-corej-engine-pack-l-gaps P6 (G-511, EP-Q1 (a)): as --date-unknown-token — the
+            // remote client forwards no collected-date convention, and a run without it reads
+            // collected dates by the house convention, so it is refused, never dropped
+            err.println("Error: "
+                    + (args.dateMonthNames.isEmpty() ? "--date-layout" : "--date-month-names")
+                    + " is not supported in --remote mode yet (run locally).");
             return 2;
         }
         if (args.outputFormats.stream().anyMatch("xlsx"::equalsIgnoreCase))
@@ -2116,9 +2137,8 @@ public final class CdiscValidate
                 .datasetFilter(args.datasets)
                 .datasetDomainAliases(datasetDomainAliases(args.datasetDomains))
                 .datasetCdashScenarioDeclarations(args.cdashScenarios)
-                .collectedDateTokens(collectedDateTokens(args.dateUnknownTokens))
-                .ruleThreads(args.ruleThreads).dictionariesDir(args.dictionariesDir)
-                .dictionaryVersions(args.dictionaryVersions())
+                .collectedDateTokens(collectedDateConvention(args)).ruleThreads(args.ruleThreads)
+                .dictionariesDir(args.dictionariesDir).dictionaryVersions(args.dictionaryVersions())
                 // F2: -ca is the user's EXPLICIT store and travels on the params channel, the
                 // factory's top tier — above CDISC_METADATA_STORE. Publishing it only into
                 // cdisc.metadata.store (applyMetadataStoreConfiguration, which still runs: the
@@ -2963,6 +2983,20 @@ public final class CdiscValidate
         out.println(
                 "                                   (day UN,UNK; month UN,UNK; year UNK,UNKN).");
         out.println("                                   Local mode only.");
+        out.println("       --date-month-names <NAME>,..  the study's 12 local-language month");
+        out.println(
+                "                                   names, January first, read beside JAN..DEC");
+        out.println(
+                "                                   (format= and date_from_parts); repeatable,");
+        out.println("                                   one table each. Local mode only.");
+        out.println("       --date-layout <LAYOUT>  a collected-date layout the study declares");
+        out.println(
+                "                                   (DD, MM or MON, YYYY between two of - / .,");
+        out.println(
+                "                                   e.g. DD.MM.YYYY), read beside DD-MON-YYYY;");
+        out.println(
+                "                                   repeatable; a value two layouts read as two");
+        out.println("                                   dates is unreadable. Local mode only.");
         out.println(
                 "  -rd, --reference-data <path>     extra reference library (dir with define.xml");
         out.println(
@@ -3218,6 +3252,29 @@ public final class CdiscValidate
                         + "repeatable: a part named again adds its tokens, and the tokens of a "
                         + "named part replace its defaults.")
         List<String> dateUnknownTokens = new ArrayList<>();
+
+        /**
+         * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511, EP-Q1 (a)): one table of the study's
+         * twelve local-language month names, January first, comma-separated — repeatable, one table
+         * each; what {@code CollectedDateTokens#monthNames()} carries.
+         */
+        @Option(names = "--date-month-names",
+                description = "The study's 12 local-language month names, January first, read "
+                        + "beside the English abbreviations (e.g. --date-month-names "
+                        + "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC); repeatable, one "
+                        + "table each.")
+        List<String> dateMonthNames = new ArrayList<>();
+
+        /**
+         * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511, EP-Q1 (a)): a collected-date layout the
+         * study declares, read beside {@code DD-MON-YYYY} — repeatable; what
+         * {@code CollectedDateTokens#layouts()} carries.
+         */
+        @Option(names = "--date-layout",
+                description = "A collected-date layout the study declares (DD, MM or MON, and "
+                        + "YYYY in any order between two separators of - / ., e.g. "
+                        + "--date-layout DD.MM.YYYY), read beside DD-MON-YYYY; repeatable.")
+        List<String> dateLayouts = new ArrayList<>();
 
         @Option(names =
         {
@@ -3866,6 +3923,22 @@ public final class CdiscValidate
             {
                 throw new UsageException("--date-unknown-token: " + e.getMessage(), e);
             }
+            // P6 (G-511): a malformed month table or layout fails here too, before a local run AND
+            // before a remote request (a table of another size, a name naming two months, a layout
+            // outside the vocabulary, a token holding a declared layout's separator)
+            try
+            {
+                collectedDateConvention(a);
+            }
+            catch (IllegalArgumentException e)
+            {
+                throw new UsageException(
+                        (a.dateLayouts.isEmpty() ? "--date-month-names"
+                                : a.dateMonthNames.isEmpty() ? "--date-layout"
+                                        : "--date-month-names / --date-layout")
+                                + ": " + e.getMessage(),
+                        e);
+            }
 
             a.useCase = StudyValidationParams.normalizeUseCase(a.useCase);
             if (a.useCase != null && !StudyValidationParams.isWellFormedUseCase(a.useCase))
@@ -4091,6 +4164,36 @@ public final class CdiscValidate
             tokens = tokens.with(e.getKey(), e.getValue());
         }
         return tokens;
+    }
+
+
+    /**
+     * The run's collected-date convention ({@code PLAN-corej-engine-pack-l-gaps} P6, G-511, EP-Q1
+     * (a)): the unknown-part tokens of {@code --date-unknown-token}, then each
+     * {@code --date-month-names} table and each {@code --date-layout}, in the order given.
+     *
+     * @param a
+     *            the parsed arguments
+     * @return the convention {@code StudyValidationParams#collectedDateTokens()} carries
+     * @throws IllegalArgumentException
+     *             for an unusable token, table or layout, or a declaration that would make the
+     *             reader guess
+     */
+    static net.cumba.corej.core.expr.eval.CollectedDateTokens collectedDateConvention(Args a)
+    {
+        net.cumba.corej.core.expr.eval.CollectedDateTokens convention = collectedDateTokens(
+                a.dateUnknownTokens);
+        for (String table : a.dateMonthNames)
+        {
+            // one occurrence is one table: split here, never by picocli, which would run the
+            // tables of two occurrences together
+            convention = convention.withMonthNames(List.of(table.split(",", -1)));
+        }
+        for (String layout : a.dateLayouts)
+        {
+            convention = convention.withLayout(layout);
+        }
+        return convention;
     }
 
 

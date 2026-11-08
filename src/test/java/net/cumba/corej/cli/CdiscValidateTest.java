@@ -749,6 +749,137 @@ class CdiscValidateTest
 
 
     /**
+     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511, EP-Q1 (a)): {@code --date-month-names} and
+     * {@code --date-layout} carry the study's declared collected-date convention to the reader —
+     * {@code 15-ENE-2020} (a Spanish month) and {@code 15.01.2020} are unreadable under the house
+     * convention and valid dates once the run declares the Spanish table and the layout, so the
+     * same rule reports them in one run and not in the other; a layout the run did not declare
+     * stays reported.
+     */
+    @Test
+    void run_endToEnd_dateMonthNamesAndLayout_areTheRunsConvention() throws Exception
+    {
+        Path source = Files.createDirectory(tempDir.resolve("cdash-conv-" + System.nanoTime()));
+        Files.writeString(source.resolve("mb.csv"),
+                "STUDYID,DOMAIN,SUBJID,MBDAT\n"
+                        + "S1,MB,001,15-ENE-2020\nS1,MB,002,15.01.2020\nS1,MB,003,15-JAN-2020\n"
+                        + "S1,MB,004,15/01/2020\n");
+        Path rulesDir = Files.createDirectory(tempDir.resolve("rules-conv-" + System.nanoTime()));
+        Path rulesFile = rulesDir.resolve("rules-sdtmig-3-4.json");
+        Files.writeString(rulesFile, """
+                {
+                  "rules": {
+                    "p1": {
+                      "Core": {"Id": "CORE-TEST-UNREADABLE"},
+                      "Scope": {"Domains": {"Include": ["MB"]}},
+                      "Check": {"expression":
+                        "not empty(MBDAT) and not is_valid_date(MBDAT, format=\\"DD-MON-YYYY\\")"}
+                    }
+                  }
+                }
+                """);
+        writeCdiscManifest(rulesDir, rulesFile);
+
+        Path house = tempDir.resolve("house.json");
+        Captured cap = capture();
+        assertEquals(0, OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", house.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("house.runtime.csv").toString()
+        }, cap.out, cap.err), cap.errAsString());
+        assertEquals(3, issueRows(house, "CORE-TEST-UNREADABLE", "mb.csv"),
+                "undeclared, only 15-JAN-2020 is a date of the house convention");
+
+        Path declared = tempDir.resolve("declared.json");
+        Captured declaredCap = capture();
+        assertEquals(0, OfflineCli.run(new String[]
+        {
+                "-d", source.toString(), "-o", declared.toString(), "-rp", "sdtmig-3-4", "-mp",
+                "sdtmig/3-4", "--rules-dir", rulesDir.toString(), "--runtime-report",
+                tempDir.resolve("declared.runtime.csv").toString(), "--date-month-names",
+                "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC", "--date-layout", "DD.MM.YYYY"
+        }, declaredCap.out, declaredCap.err), declaredCap.errAsString());
+        assertEquals(1, issueRows(declared, "CORE-TEST-UNREADABLE", "mb.csv"),
+                "declared, only 15/01/2020 (a layout the run did not declare) is unreadable");
+    }
+
+
+    /**
+     * P6 (G-511): a month table of another size, a name naming two months, or a layout outside the
+     * vocabulary is a usage error naming the option, exit 2.
+     */
+    @Test
+    void run_dateMonthNamesOrLayoutMalformed_returns2() throws Exception
+    {
+        for (String[] bad : new String[][]
+        {
+                {
+                        "--date-month-names", "ENE,FEB,MAR"
+                },
+                {
+                        "--date-month-names", "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,DIC,NOV"
+                },
+                {
+                        "--date-layout", "DD-MM-YY"
+                },
+                {
+                        "--date-layout", "DD MM YYYY"
+                }
+        })
+        {
+            Captured cap = capture();
+            int rc = OfflineCli.run(new String[]
+            {
+                    "-d", "/tmp", bad[0], bad[1]
+            }, cap.out, cap.err);
+            assertEquals(2, rc, String.join(" ", bad));
+            assertTrue(cap.errAsString().contains(bad[0]), cap.errAsString());
+        }
+        Captured cap = capture();
+        assertEquals(2, OfflineCli.run(new String[]
+        {
+                "-d", "/tmp", "--date-unknown-token", "day=N/K", "--date-layout", "DD/MM/YYYY"
+        }, cap.out, cap.err), "a token holding a declared separator could not be delimited");
+        assertTrue(cap.errAsString().contains("--date-layout"), cap.errAsString());
+    }
+
+
+    /**
+     * P6 (G-511): one {@code --date-month-names} occurrence is one table (picocli never runs two
+     * tables together), the convention keeps the tokens of {@code --date-unknown-token}, and the
+     * layouts follow in the order given.
+     */
+    @Test
+    void dateMonthNames_oneOccurrenceIsOneTable()
+    {
+        CdiscValidate.Args a = CdiscValidate.Args.parse(new String[]
+        {
+                "-d", "/tmp", "--date-unknown-token", "day=UN", "--date-month-names",
+                "ene,feb,mar,abr,may,jun,jul,ago,sep,oct,nov,dic", "--date-month-names",
+                "JAN,FEB,MÄR,APR,MAI,JUN,JUL,AUG,SEP,OKT,NOV,DEZ", "--date-layout", "dd.mm.yyyy",
+                "--date-layout", "YYYY/MM/DD"
+        });
+        net.cumba.corej.core.expr.eval.CollectedDateTokens c = CdiscValidate
+                .collectedDateConvention(a);
+        assertEquals(java.util.Set.of("UN"), c.day());
+        assertEquals(List.of(
+                List.of("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV",
+                        "DIC"),
+                List.of("JAN", "FEB", "MÄR", "APR", "MAI", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV",
+                        "DEZ")),
+                c.monthNames());
+        assertEquals(List.of("DD.MM.YYYY", "YYYY/MM/DD"), c.layouts().stream()
+                .map(net.cumba.corej.core.expr.eval.CollectedDateLayout::spelling).toList());
+        assertEquals(net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT,
+                CdiscValidate.collectedDateConvention(CdiscValidate.Args.parse(new String[]
+                {
+                        "-d", "/tmp"
+                })), "undeclared: the house convention");
+    }
+
+
+    /**
      * The twin of E9b L2 on {@code --dataset-domain}: the same dataset named twice with two domains
      * is a usage error — picocli's map option kept the last silently, so the builder's conflict
      * check never saw the first.

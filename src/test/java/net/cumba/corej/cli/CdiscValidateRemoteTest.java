@@ -364,6 +364,32 @@ class CdiscValidateRemoteTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511): the remote client forwards no
+     * collected-date convention, so {@code --date-month-names} and {@code --date-layout} with
+     * {@code --remote} are refused (exit 2) as {@code --date-unknown-token} is, never silently
+     * dropped.
+     */
+    @Test
+    void dateMonthNamesAndLayoutRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult names = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC", "-o",
+                tmp.resolve("o.json").toString());
+        assertEquals(2, names.code());
+        assertTrue(names.err().contains("--date-month-names is not supported in --remote mode"),
+                names.err());
+
+        RunResult layout = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-layout", "DD.MM.YYYY", "-o", tmp.resolve("o2.json").toString());
+        assertEquals(2, layout.code());
+        assertTrue(layout.err().contains("--date-layout is not supported in --remote mode"),
+                layout.err());
+    }
+
+
     @Test
     void xlsxFormatRejectedInRemoteMode(@TempDir Path tmp) throws Exception
     {

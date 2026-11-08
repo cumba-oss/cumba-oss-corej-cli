@@ -75,6 +75,13 @@ class CdiscValidateUsageTest
             "read with format= (PART day, month or year);",
             "repeatable; replaces that part's defaults",
             "(day UN,UNK; month UN,UNK; year UNK,UNKN).", "Local mode only.",
+            "--date-month-names <NAME>,..  the study's 12 local-language month",
+            "names, January first, read beside JAN..DEC",
+            "(format= and date_from_parts); repeatable,", "one table each. Local mode only.",
+            "--date-layout <LAYOUT>  a collected-date layout the study declares",
+            "(DD, MM or MON, YYYY between two of - / .,",
+            "e.g. DD.MM.YYYY), read beside DD-MON-YYYY;",
+            "repeatable; a value two layouts read as two", "dates is unreadable. Local mode only.",
             "-rd, --reference-data <path>", "extra reference library (dir with define.xml",
             "or define.xml directly); repeatable. Use to",
             "provide SDTM data when validating ADaM.", "-t,  --threads <n>",
@@ -204,7 +211,9 @@ class CdiscValidateUsageTest
         // --date-unknown-token entry after --dataset-domain.
         // 184 since PLAN-corej-engine-cdash-scenarios P2 (C-11): the 5-line --cdash-scenario entry
         // before --date-unknown-token.
-        assertEquals(184, lineCount, "help banner line count changed: " + lineCount);
+        // 193 since PLAN-corej-engine-pack-l-gaps P6 (G-511): the 4-line --date-month-names and
+        // the 5-line --date-layout entries after --date-unknown-token.
+        assertEquals(193, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

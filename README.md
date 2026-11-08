@@ -320,7 +320,7 @@ CDASHIG version has no such scenario (the message lists the domain's scenarios);
 declaration that names no member is a warning. Local mode only: `--remote` refuses it (exit 2)
 until the REST surface takes it.
 
-### Collected dates (`--date-unknown-token`)
+### Collected dates (`--date-unknown-token`, `--date-month-names`, `--date-layout`)
 
 A CDASH rule reads a collected date through the keyword `format=` — `date(AESTDAT,
 format="DD-MON-YYYY")`, `is_complete_date(MBDAT, format="DD-MON-YYYY")` — and an unknown part of
@@ -332,6 +332,20 @@ named replaces that part's defaults (`--date-unknown-token day=UN` reads `UNK-JA
 unreadable), the parts not named keep theirs, and an empty value (`day=`) leaves a part without an
 unknown token. A token is a word without `-`, a space or `:`; anything else is a usage error
 (exit 2). Local mode only: `--remote` refuses it (exit 2) until the REST surface takes it.
+
+CDASHIG also admits a month in the local language and another unambiguous layout, but names
+neither, so the study **declares** them (G-511); undeclared, the reader is the house convention
+above. **`--date-month-names NAME,…`** (repeatable, one table each) gives the study's twelve month
+names, January first (`--date-month-names ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC`): they
+are read beside `JAN`…`DEC`, in any letter case, by `format=` and by `date_from_parts`.
+**`--date-layout LAYOUT`** (repeatable) declares a collected layout — `DD`, `MM` or `MON`, and
+`YYYY`, each once in any order between two separators of `-`, `/` or `.` (`DD.MM.YYYY`,
+`YYYY/MM/DD`, `MON/DD/YYYY`) — read beside `DD-MON-YYYY`. A value two of the run's layouts read as
+two different dates (`06/08/2020` under `DD/MM/YYYY` and `MM/DD/YYYY`) is unreadable: the reader
+never guesses. A table not of twelve names, a name naming two months (also against an English
+abbreviation), a layout outside that vocabulary, or a token holding a declared layout's separator
+is a usage error (exit 2). Local mode only: `--remote` refuses both (exit 2); the REST service
+takes the same declaration as the request's `collectedDates`.
 
 ## ⭐ The rule corpus is bundled
 
