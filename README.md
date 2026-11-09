@@ -372,6 +372,10 @@ refusal names `--remote-token` (or `--remote-user` and `--remote-password`) and 
 check request carries none of the keys. A malformed declaration is a usage error before any
 request, as in local mode.
 
+A remote run the server refuses for its input or options exits 2, as locally; a run that breaks
+exits 1. The server says which in the run status's `failureKind` (`INPUT` or `EXECUTION`); a
+cancelled run, and a server released before `failureKind`, exit 1.
+
 ## ⭐ The rule corpus is bundled
 
 **`rules/` and `rules-define/` ship FULL**, so a freshly unzipped bundle validates out of the box.

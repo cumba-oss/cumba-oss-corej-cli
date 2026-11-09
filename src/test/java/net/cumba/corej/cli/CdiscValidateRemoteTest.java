@@ -51,6 +51,12 @@ class CdiscValidateRemoteTest
 
     private volatile String runStatus = "SUCCEEDED";
 
+    /** The status payload's {@code message}. */
+    private volatile String statusMessage = "boom";
+
+    /** The status payload's {@code failureKind}, or {@code null} to leave the key out. */
+    private volatile String statusFailureKind;
+
     /** Statuses served before {@link #runStatus}, one per poll; empty serves {@code runStatus}. */
     private final ConcurrentLinkedQueue<String> statusSequence = new ConcurrentLinkedQueue<>();
 
@@ -645,6 +651,66 @@ class CdiscValidateRemoteTest
         // The stub status payload carries "message":"boom" — it must be appended after ": ".
         assertTrue(res.err().contains(": boom"),
                 "failed-run message must be surfaced: " + res.err());
+    }
+
+
+    /**
+     * RO-T11 (PLAN-bugfix-archive-run-options-and-remote-exit-code, RO-D10): a remote run the
+     * server reports {@code FAILED} with {@code failureKind: INPUT} exits 2, as the same failure
+     * locally; EXECUTION, an older server's status without a kind, and CANCELLED stay 1.
+     */
+    @Test
+    void aRemoteRunRefusedForItsInputExitsTwoAsLocally(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+        runStatus = "FAILED";
+        statusMessage = "library contains no datasets.";
+        statusFailureKind = "INPUT";
+        RunResult input = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("a.json").toString());
+        assertEquals(2, input.code(), input.err());
+        assertTrue(input.err().contains("Error: remote run FAILED: library contains no datasets."),
+                input.err());
+
+        statusFailureKind = "EXECUTION";
+        assertEquals(1, runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("b.json").toString()).code(), "the run broke");
+        statusFailureKind = null;
+        assertEquals(1, runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("c.json").toString()).code(), "an older server sends no kind");
+        runStatus = "CANCELLED";
+        statusFailureKind = "INPUT";
+        assertEquals(1,
+                runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                        tmp.resolve("d.json").toString()).code(),
+                "a cancelled run is no input failure");
+    }
+
+
+    /**
+     * RO-T11 (e): the declared CDASH scenario the server refuses (D5's CDC-T22 case) exits 2 by its
+     * kind; the same message without a kind exits 1 - no message is matched anywhere.
+     */
+    @Test
+    void aRefusedScenarioDeclarationExitsTwoByItsKindNotItsMessage(@TempDir Path tmp)
+        throws Exception
+    {
+        Path data = studyDir(tmp, "lb.csv");
+        runStatus = "FAILED";
+        statusMessage = "CDASH scenario declaration refused: LB=LB:Nope names no scenario of the"
+                + " bound CDASHIG.";
+        statusFailureKind = "INPUT";
+        RunResult declared = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--cdash-scenario", "LB=LB:Nope", "-o", tmp.resolve("e.json").toString());
+        assertEquals(2, declared.code(), declared.err());
+        assertTrue(startBody.get().contains("\"cdashScenarios\":[\"LB=LB:Nope\"]"),
+                startBody.get());
+        assertTrue(declared.err().contains("LB=LB:Nope"), declared.err());
+
+        statusFailureKind = null;
+        RunResult noKind = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--cdash-scenario", "LB=LB:Nope", "-o", tmp.resolve("f.json").toString());
+        assertEquals(1, noKind.code(), "the same text without a kind: " + noKind.err());
     }
 
 
@@ -1349,8 +1415,12 @@ class CdiscValidateRemoteTest
             else if ("GET".equals(method) && path.endsWith("/status"))
             {
                 String status = statusSequence.poll();
-                respond(ex, 200, "{\"status\":\"" + (status != null ? status : runStatus)
-                        + "\",\"findingCount\":2,\"rulesExecuted\":5,\"message\":\"boom\"}");
+                respond(ex, 200,
+                        "{\"status\":\"" + (status != null ? status : runStatus)
+                                + "\",\"findingCount\":2,\"rulesExecuted\":5,\"message\":\""
+                                + statusMessage + "\"" + (statusFailureKind == null ? ""
+                                        : ",\"failureKind\":\"" + statusFailureKind + "\"")
+                                + "}");
             }
             else if ("GET".equals(method) && path.endsWith("/report-v2"))
             {

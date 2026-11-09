@@ -881,7 +881,12 @@ public final class CdiscValidate
             JsonNode message = last.get("message");
             err.println("Error: remote run " + status
                     + (message != null && !message.isNull() ? ": " + message.asText() : ""));
-            return 1;
+            // PLAN-bugfix-archive-run-options-and-remote-exit-code RO-D10: a run the server
+            // refused for its input or options exits 2, as the same failure does locally; a run
+            // that broke, a cancelled run and a server without the kind (released before it) exit
+            // 1. The structured kind decides - no message is matched.
+            return "FAILED".equals(status) && "INPUT".equals(last.path("failureKind").asText()) ? 2
+                    : 1;
         }
         catch (InterruptedException e)
         {
