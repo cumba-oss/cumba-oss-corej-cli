@@ -61,9 +61,12 @@ final class RemoteValidationClient
      *            the {@code version} the server names ({@code ""} when it names none)
      * @param capabilities
      *            the listed capabilities, in the server's order; empty when the list is absent
+     * @param detail
+     *            on a non-200 answer, the {@code detail} of its problem body, as every other call
+     *            names it after the status ({@code ""} when the body carries none, and on a 200)
      */
     record ServerInfo(int status, boolean readable, String service, String version,
-            List<String> capabilities)
+            List<String> capabilities, String detail)
     {
 
         ServerInfo
@@ -90,7 +93,9 @@ final class RemoteValidationClient
                 .header("Accept", "application/json").GET());
         if (r.statusCode() != 200)
         {
-            return new ServerInfo(r.statusCode(), false, "", "", List.of());
+            String detail = extractDetail(body(r));
+            return new ServerInfo(r.statusCode(), false, "", "", List.of(),
+                    detail != null ? detail : "");
         }
         JsonNode info;
         try
@@ -99,22 +104,22 @@ final class RemoteValidationClient
         }
         catch (IOException e)
         {
-            return new ServerInfo(200, false, "", "", List.of());
+            return new ServerInfo(200, false, "", "", List.of(), "");
         }
         if (info == null || !info.isObject())
         {
-            return new ServerInfo(200, false, "", "", List.of());
+            return new ServerInfo(200, false, "", "", List.of(), "");
         }
         String service = info.path("service").asText("");
         String version = info.path("version").asText("");
         JsonNode listed = info.get("capabilities");
         if (listed == null || listed.isNull())
         {
-            return new ServerInfo(200, true, service, version, List.of());
+            return new ServerInfo(200, true, service, version, List.of(), "");
         }
         if (!listed.isArray())
         {
-            return new ServerInfo(200, false, service, version, List.of());
+            return new ServerInfo(200, false, service, version, List.of(), "");
         }
         List<String> capabilities = new ArrayList<>();
         for (JsonNode c : listed)
@@ -124,7 +129,7 @@ final class RemoteValidationClient
                 capabilities.add(c.asText());
             }
         }
-        return new ServerInfo(200, true, service, version, capabilities);
+        return new ServerInfo(200, true, service, version, capabilities, "");
     }
 
 

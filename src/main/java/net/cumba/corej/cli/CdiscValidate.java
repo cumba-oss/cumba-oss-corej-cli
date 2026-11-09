@@ -1361,7 +1361,10 @@ public final class CdiscValidate
      * Why the server must not get this declared run (CDC-D1), or {@code null} when it lists every
      * capability the run needs. A non-200 answer, an unreadable body and an absent
      * {@code capabilities} list (a server released before the list existed, which would ignore the
-     * keys) are each a refusal; a missing capability names every flag the server lacks.
+     * keys) are each a refusal; a missing capability names every flag the server lacks. A 401, 403
+     * or 407 is a credentials problem, not an old server (review finding L-a3): its refusal names
+     * the credential options — the proxy's own for a 407 — and, as every other call does, the
+     * {@code detail} of the answer's body.
      *
      * @param baseUrl
      *            the {@code --remote} URL, as the refusal names it
@@ -1377,8 +1380,22 @@ public final class CdiscValidate
         String remedy = "; run locally or upgrade the server.";
         if (info.status() != 200)
         {
+            String credentialsRemedy = switch (info.status())
+            {
+            case 401, 403 -> "; check the credentials: --remote-token, or --remote-user and"
+                    + " --remote-password.";
+            case 407 -> "; a proxy on the way demands its own credentials: check the proxy"
+                    + " settings, or run locally.";
+            default -> null;
+            };
+            if (credentialsRemedy == null)
+            {
+                return "the server at " + baseUrl + " did not answer GET /api/info (HTTP "
+                        + info.status() + ")" + remedy;
+            }
             return "the server at " + baseUrl + " did not answer GET /api/info (HTTP "
-                    + info.status() + ")" + remedy;
+                    + info.status() + (info.detail().isEmpty() ? "" : " - " + info.detail()) + ")"
+                    + credentialsRemedy;
         }
         if (!info.readable())
         {

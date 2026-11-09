@@ -366,7 +366,9 @@ Error: the server at https://corej.example (corej-cdisc-rest 0.5.7) does not tak
 ```
 
 A server that does not answer `GET /api/info` with 200, or answers it with a body that is not the
-info object, is refused alike. A run that declares none of the five makes no such request, and its
+info object, is refused alike. A 401 or 403 there is a credentials problem, not an old server: the
+refusal names `--remote-token` (or `--remote-user` and `--remote-password`) and the answer's
+`detail`; a 407 names the proxy's own credentials. A run that declares none of the five makes no such request, and its
 check request carries none of the keys. A malformed declaration is a usage error before any
 request, as in local mode.
 

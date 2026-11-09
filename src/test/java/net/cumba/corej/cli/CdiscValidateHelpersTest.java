@@ -187,14 +187,46 @@ class CdiscValidateHelpersTest
                 CdiscValidate
                         .capabilityRefusal("http://h",
                                 new RemoteValidationClient.ServerInfo(200, true, "corej-rest",
-                                        "0.6.0", List.of("cdashScenarios", "datasetDomains")),
+                                        "0.6.0", List.of("cdashScenarios", "datasetDomains"), ""),
                                 needed));
         assertEquals(
                 "the server at http://h (unnamed) does not take --dataset-domain"
                         + " (datasetDomains); run locally or upgrade the server.",
                 CdiscValidate.capabilityRefusal("http://h",
-                        new RemoteValidationClient.ServerInfo(200, true, "", "", List.of()),
+                        new RemoteValidationClient.ServerInfo(200, true, "", "", List.of(), ""),
                         needed));
+    }
+
+
+    /**
+     * Review finding L-a3: 401, 403 and 407 name the credentials and the body's detail; any other
+     * non-200 keeps the CDC-D1 text, its detail not appended.
+     */
+    @Test
+    void capabilityRefusal_aCredentialsStatusNamesTheCredentials_anotherKeepsTheUpgradeText()
+    {
+        Map<String, String> needed = Map.of("--dataset-domain", "datasetDomains");
+        String credentials = "; check the credentials: --remote-token, or --remote-user and"
+                + " --remote-password.";
+        assertEquals(
+                "the server at http://h did not answer GET /api/info (HTTP 401 - expired)"
+                        + credentials,
+                CdiscValidate.capabilityRefusal("http://h", new RemoteValidationClient.ServerInfo(
+                        401, false, "", "", List.of(), "expired"), needed));
+        assertEquals("the server at http://h did not answer GET /api/info (HTTP 403)" + credentials,
+                CdiscValidate.capabilityRefusal("http://h",
+                        new RemoteValidationClient.ServerInfo(403, false, "", "", List.of(), ""),
+                        needed));
+        assertEquals("the server at http://h did not answer GET /api/info (HTTP 407 - log in);"
+                + " a proxy on the way demands its own credentials: check the proxy settings, or"
+                + " run locally.",
+                CdiscValidate.capabilityRefusal("http://h", new RemoteValidationClient.ServerInfo(
+                        407, false, "", "", List.of(), "log in"), needed));
+        assertEquals(
+                "the server at http://h did not answer GET /api/info (HTTP 500); run locally"
+                        + " or upgrade the server.",
+                CdiscValidate.capabilityRefusal("http://h", new RemoteValidationClient.ServerInfo(
+                        500, false, "", "", List.of(), "boom"), needed));
     }
 
 

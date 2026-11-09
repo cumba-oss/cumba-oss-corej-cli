@@ -479,6 +479,52 @@ class CdiscValidateRemoteTest
 
 
     /**
+     * CDC-T3, review finding L-a3: a probe the server (or a proxy in front of it) refuses for want
+     * of credentials — 401, 403, 407 — is a credentials problem, not an old server: the refusal
+     * names the credential options (the proxy's own for 407) and the body's {@code detail}, as
+     * every other call does, and never says to upgrade the server. Exit 2, nothing sent but the
+     * probe.
+     */
+    @Test
+    void aProbeRefusedForCredentialsNamesTheCredentials(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "mb.csv");
+        String credentials = "; check the credentials: --remote-token, or --remote-user and"
+                + " --remote-password.";
+        String[][] cases =
+        {
+                {
+                        "401", "{\"detail\":\"the token has expired\"}",
+                        " (HTTP 401 - the token has expired)" + credentials
+                },
+                {
+                        "403", "", " (HTTP 403)" + credentials
+                },
+                {
+                        "407", "{\"detail\":\"proxy login required\"}",
+                        " (HTTP 407 - proxy login required);"
+                                + " a proxy on the way demands its own credentials: check the proxy"
+                                + " settings, or run locally."
+                }
+        };
+        for (String[] c : cases)
+        {
+            infoStatus = Integer.parseInt(c[0]);
+            infoBody = c[1];
+            RunResult refused = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                    "--date-month-names", SPANISH, "-o",
+                    tmp.resolve("o" + c[0] + ".json").toString());
+            assertEquals(2, refused.code(), refused.err());
+            assertTrue(refused.err().contains(
+                    "Error: the server at " + baseUrl() + " did not answer GET /api/info" + c[2]),
+                    refused.err());
+            assertFalse(refused.err().contains("upgrade the server"), refused.err());
+        }
+        assertNothingSentButTheProbe();
+    }
+
+
+    /**
      * CDC-T4: a declaration the engine refuses (a month table of eleven names; an alias without a
      * domain) is a usage error before any request — the server sees nothing, not even the probe.
      */

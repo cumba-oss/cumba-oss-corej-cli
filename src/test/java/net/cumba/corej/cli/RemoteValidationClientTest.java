@@ -377,7 +377,7 @@ class RemoteValidationClientTest
         RemoteValidationClient.ServerInfo info = client("Bearer xyz").serverInfo();
 
         assertEquals(new RemoteValidationClient.ServerInfo(200, true, "corej-rest", "0.6.0",
-                List.of("datasetDomains", "collectedDates.layouts")), info);
+                List.of("datasetDomains", "collectedDates.layouts"), ""), info);
         Recorded r = requests.poll();
         assertNotNull(r);
         assertEquals("GET", r.method);
@@ -396,21 +396,27 @@ class RemoteValidationClientTest
         statusCode = 200;
         responseBody = "{\"service\":\"corej-rest\",\"version\":\"0.5.7\"}";
 
-        assertEquals(
-                new RemoteValidationClient.ServerInfo(200, true, "corej-rest", "0.5.7", List.of()),
-                client(null).serverInfo());
+        assertEquals(new RemoteValidationClient.ServerInfo(200, true, "corej-rest", "0.5.7",
+                List.of(), ""), client(null).serverInfo());
     }
 
 
-    /** CDC-T15: a non-200 answer is reported as its status, never thrown. */
+    /**
+     * CDC-T15: a non-200 answer is reported as its status, never thrown, with the {@code detail} of
+     * its body when it carries one (review finding L-a3).
+     */
     @Test
     void serverInfo_aNon200IsReportedAsItsStatus() throws Exception
     {
         statusCode = 404;
         responseBody = "{}";
-
-        assertEquals(new RemoteValidationClient.ServerInfo(404, false, "", "", List.of()),
+        assertEquals(new RemoteValidationClient.ServerInfo(404, false, "", "", List.of(), ""),
                 client(null).serverInfo());
+
+        statusCode = 401;
+        responseBody = "{\"detail\":\"the token has expired\"}";
+        assertEquals(new RemoteValidationClient.ServerInfo(401, false, "", "", List.of(),
+                "the token has expired"), client(null).serverInfo());
     }
 
 
@@ -423,15 +429,15 @@ class RemoteValidationClientTest
     {
         statusCode = 200;
         responseBody = "<html>login</html>";
-        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of()),
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of(), ""),
                 client(null).serverInfo());
 
         responseBody = "[\"datasetDomains\"]";
-        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of()),
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of(), ""),
                 client(null).serverInfo());
 
         responseBody = "{\"service\":\"s\",\"version\":\"1\",\"capabilities\":\"datasetDomains\"}";
-        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "s", "1", List.of()),
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "s", "1", List.of(), ""),
                 client(null).serverInfo());
     }
 
