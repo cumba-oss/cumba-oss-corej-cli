@@ -14,6 +14,8 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.GZIPInputStream;
@@ -40,6 +42,89 @@ final class RemoteValidationClient
         this.baseUrl = baseUrl;
         this.authHeader = authHeader;
         this.http = HttpClient.newHttpClient();
+    }
+
+    /**
+     * What {@code GET /api/info} says about the server: its HTTP status and, on a 200, the service
+     * name, its version and the {@code capabilities} it lists — the check-run request keys it reads
+     * ({@code PLAN-feature-remote-collected-date-convention} CDC-D1). A server released before that
+     * list existed sends no {@code capabilities} key: {@link #capabilities} is then empty.
+     *
+     * @param status
+     *            the HTTP status of the answer
+     * @param readable
+     *            {@code true} when the status is 200 and the body is a JSON object whose
+     *            {@code capabilities}, when present, is a list
+     * @param service
+     *            the {@code service} the server names ({@code ""} when it names none)
+     * @param version
+     *            the {@code version} the server names ({@code ""} when it names none)
+     * @param capabilities
+     *            the listed capabilities, in the server's order; empty when the list is absent
+     */
+    record ServerInfo(int status, boolean readable, String service, String version,
+            List<String> capabilities)
+    {
+
+        ServerInfo
+        {
+            capabilities = List.copyOf(capabilities);
+        }
+    }
+
+    /**
+     * Asks {@code GET /api/info} what the server is and which check-run request keys it reads
+     * (CDC-D1), through {@link #authed} as every other call: a proxy in front of the server may
+     * demand the same credentials. A non-200 answer or an unreadable body is reported in the
+     * result, never thrown, so the caller can name it in its refusal.
+     *
+     * @return the server's answer
+     * @throws IOException
+     *             on a transport failure
+     * @throws InterruptedException
+     *             if interrupted while waiting for the response
+     */
+    ServerInfo serverInfo() throws IOException, InterruptedException
+    {
+        HttpResponse<byte[]> r = send(authed(HttpRequest.newBuilder(uri("/api/info")))
+                .header("Accept", "application/json").GET());
+        if (r.statusCode() != 200)
+        {
+            return new ServerInfo(r.statusCode(), false, "", "", List.of());
+        }
+        JsonNode info;
+        try
+        {
+            info = json.readTree(body(r));
+        }
+        catch (IOException e)
+        {
+            return new ServerInfo(200, false, "", "", List.of());
+        }
+        if (info == null || !info.isObject())
+        {
+            return new ServerInfo(200, false, "", "", List.of());
+        }
+        String service = info.path("service").asText("");
+        String version = info.path("version").asText("");
+        JsonNode listed = info.get("capabilities");
+        if (listed == null || listed.isNull())
+        {
+            return new ServerInfo(200, true, service, version, List.of());
+        }
+        if (!listed.isArray())
+        {
+            return new ServerInfo(200, false, service, version, List.of());
+        }
+        List<String> capabilities = new ArrayList<>();
+        for (JsonNode c : listed)
+        {
+            if (c.isTextual())
+            {
+                capabilities.add(c.asText());
+            }
+        }
+        return new ServerInfo(200, true, service, version, capabilities);
     }
 
 

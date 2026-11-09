@@ -2,9 +2,12 @@ package net.cumba.corej.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -53,6 +56,23 @@ class CdiscValidateRemoteTest
 
     /** The v1 report body the stub serves; a test may swap in a degraded one. */
     private volatile String reportBody = REPORT;
+
+    /** The {@code GET /api/info} status the stub answers. */
+    private volatile int infoStatus = 200;
+
+    /** The {@code GET /api/info} body the stub serves: by default all five capabilities. */
+    private volatile String infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\","
+            + "\"capabilities\":[\"collectedDates.monthNames\",\"collectedDates.layouts\","
+            + "\"collectedDates.unknownTokens\",\"datasetDomains\",\"cdashScenarios\"]}";
+
+    /** How many {@code GET /api/info} requests the stub answered. */
+    private final AtomicInteger infoRequests = new AtomicInteger();
+
+    /** How many requests of any kind reached the stub. */
+    private final AtomicInteger requests = new AtomicInteger();
+
+    /** Every request the stub received, as {@code METHOD path}, in order. */
+    private final ConcurrentLinkedQueue<String> requestLog = new ConcurrentLinkedQueue<>();
 
     @BeforeEach
     void startServer() throws IOException
@@ -305,88 +325,229 @@ class CdiscValidateRemoteTest
                 "v1 report.json must not be written when only json2 requested");
     }
 
+    /** The month-name table of a Spanish study, January first. */
+    private static final String SPANISH = "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC";
 
-    /**
-     * {@code PLAN-corej-engine-cdash-metadata} P5 (CE-Q3 (a)): the REST surface takes no dataset →
-     * domain alias map yet, and a run without it selects different rules — so
-     * {@code --dataset-domain} with {@code --remote} is refused (exit 2), never silently dropped.
-     */
-    @Test
-    void datasetDomainAliasRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    /** The month-name table of a German study, January first. */
+    private static final String GERMAN = "JAN,FEB,MRZ,APR,MAI,JUN,JUL,AUG,SEP,OKT,NOV,DEZ";
+
+    /** The posted check-run request, parsed. */
+    private JsonNode postedRequest() throws IOException
     {
-        Path data = studyDir(tmp, "ae_export.csv");
-
-        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
-                "--dataset-domain", "AE_EXPORT=AE", "-o", tmp.resolve("o.json").toString());
-
-        assertEquals(2, res.code());
-        assertTrue(res.err().contains("--dataset-domain is not supported in --remote mode"),
-                res.err());
+        String body = startBody.get();
+        assertNotNull(body, "the check run was never started");
+        return new ObjectMapper().readTree(body);
     }
 
 
     /**
-     * {@code PLAN-corej-engine-cdash-scenarios} P2 (C-11, DS-D5): the REST surface takes no
-     * declared scenarios yet, and a run without them places data sets differently — so
-     * {@code --cdash-scenario} with {@code --remote} is refused (exit 2), never silently dropped.
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T1: the collected-date convention
+     * is forwarded as the request's {@code collectedDates} — one month-name table per
+     * {@code --date-month-names}, the layouts, and the unknown-part tokens of only the parts the
+     * user named ({@code year=} declares none) — after one {@code GET /api/info}, before the
+     * session is created.
      */
     @Test
-    void cdashScenarioRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    void collectedDateConventionIsForwarded(@TempDir Path tmp) throws Exception
     {
-        Path data = studyDir(tmp, "lb.csv");
+        Path data = studyDir(tmp, "mb.csv");
 
         RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", SPANISH, "--date-month-names", GERMAN, "--date-layout",
+                "DD.MM.YYYY", "--date-unknown-token", "day=UN", "--date-unknown-token", "year=",
+                "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(0, res.code(), res.err());
+        JsonNode expected = new ObjectMapper().readTree("{\"monthNames\": [[\"ENE\", \"FEB\","
+                + " \"MAR\", \"ABR\", \"MAY\", \"JUN\", \"JUL\", \"AGO\", \"SEP\", \"OCT\","
+                + " \"NOV\", \"DIC\"], [\"JAN\", \"FEB\", \"MRZ\", \"APR\", \"MAI\", \"JUN\","
+                + " \"JUL\", \"AUG\", \"SEP\", \"OKT\", \"NOV\", \"DEZ\"]], \"layouts\":"
+                + " [\"DD.MM.YYYY\"], \"unknownTokens\": {\"day\": [\"UN\"], \"year\": []}}");
+        assertEquals(expected, postedRequest().get("collectedDates"));
+        assertFalse(postedRequest().has("datasetDomains"), startBody.get());
+        assertFalse(postedRequest().has("cdashScenarios"), startBody.get());
+        assertEquals(1, infoRequests.get());
+        assertEquals("GET /api/info", requestLog.peek(),
+                "the probe must come before the session is created: " + requestLog);
+    }
+
+
+    /**
+     * CDC-T2 (CDC-D2): an undeclared {@code --remote} run puts none of the three keys and asks
+     * nothing of {@code /api/info} — its request stays what it was before the forwarding.
+     */
+    @Test
+    void anUndeclaredRunPutsNoDeclarationKeyAndMakesNoProbe(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
+                tmp.resolve("o.json").toString());
+
+        assertEquals(0, res.code(), res.err());
+        JsonNode req = postedRequest();
+        assertFalse(req.has("collectedDates"), startBody.get());
+        assertFalse(req.has("datasetDomains"), startBody.get());
+        assertFalse(req.has("cdashScenarios"), startBody.get());
+        assertEquals(0, infoRequests.get(), "an undeclared run makes no /api/info request");
+    }
+
+
+    /**
+     * CDC-T3 (CDC-D1): a server released before the capability list (no {@code capabilities} key)
+     * would ignore the declaration, so the run is refused naming the server's version, the flag and
+     * its capability — before any session, upload or check.
+     */
+    @Test
+    void aServerWithoutACapabilityListIsRefused(@TempDir Path tmp) throws Exception
+    {
+        infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.5.7\"}";
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-layout", "DD.MM.YYYY", "-o", tmp.resolve("o.json").toString());
+
+        assertEquals(2, res.code(), res.err());
+        assertTrue(res.err().contains("Error: the server at " + baseUrl()
+                + " (corej-rest 0.5.7) does not take --date-layout (collectedDates.layouts); run"
+                + " locally or upgrade the server."), res.err());
+        assertNothingSentButTheProbe();
+    }
+
+
+    /**
+     * CDC-T3: a server listing capabilities but not one the run needs is refused naming exactly the
+     * flags it lacks — every one of them, and none it takes.
+     */
+    @Test
+    void aServerLackingACapabilityIsRefusedNamingEveryFlagItLacks(@TempDir Path tmp)
+        throws Exception
+    {
+        infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\",\"capabilities\":"
+                + "[\"collectedDates.monthNames\",\"datasetDomains\"]}";
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult one = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", SPANISH, "--date-layout", "DD.MM.YYYY", "-o",
+                tmp.resolve("o.json").toString());
+        assertEquals(2, one.code(), one.err());
+        assertTrue(one.err().contains("Error: the server at " + baseUrl()
+                + " (corej-rest 0.6.0) does not take --date-layout (collectedDates.layouts); run"
+                + " locally or upgrade the server."), one.err());
+        assertFalse(one.err().contains("--date-month-names ("), one.err());
+
+        RunResult two = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-unknown-token", "day=UN", "--dataset-domain", "MB_EXPORT=MB",
+                "--cdash-scenario", "LB=LB:Central Processing", "-o",
+                tmp.resolve("o2.json").toString());
+        assertEquals(2, two.code(), two.err());
+        assertTrue(two.err().contains("does not take --date-unknown-token"
+                + " (collectedDates.unknownTokens), --cdash-scenario (cdashScenarios); run locally"),
+                two.err());
+        assertFalse(two.err().contains("--dataset-domain ("), two.err());
+        assertNothingSentButTheProbe();
+    }
+
+
+    /**
+     * CDC-T3: a server that does not answer {@code GET /api/info} with 200 — or answers it with a
+     * body that is not the info object — is refused naming the status, before any upload.
+     */
+    @Test
+    void aServerNotAnsweringTheProbeIsRefused(@TempDir Path tmp) throws Exception
+    {
+        infoStatus = 404;
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult notFound = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", SPANISH, "-o", tmp.resolve("o.json").toString());
+        assertEquals(2, notFound.code(), notFound.err());
+        assertTrue(notFound.err().contains("Error: the server at " + baseUrl()
+                + " did not answer GET /api/info (HTTP 404); run locally or upgrade the server."),
+                notFound.err());
+
+        infoStatus = 200;
+        infoBody = "<html>a proxy login page</html>";
+        RunResult unreadable = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", SPANISH, "-o", tmp.resolve("o2.json").toString());
+        assertEquals(2, unreadable.code(), unreadable.err());
+        assertTrue(unreadable.err().contains("Error: the server at " + baseUrl()
+                + " answered GET /api/info with an unreadable body; run locally or upgrade the"
+                + " server."), unreadable.err());
+        assertNothingSentButTheProbe();
+    }
+
+
+    /**
+     * CDC-T4: a declaration the engine refuses (a month table of eleven names; an alias without a
+     * domain) is a usage error before any request — the server sees nothing, not even the probe.
+     */
+    @Test
+    void aRefusedDeclarationSendsNothing(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "mb.csv");
+
+        RunResult eleven = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--date-month-names", "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV", "-o",
+                tmp.resolve("o.json").toString());
+        assertEquals(2, eleven.code(), eleven.err());
+        assertTrue(eleven.err().contains("--date-month-names:"), eleven.err());
+
+        RunResult alias = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--dataset-domain", "AE_EXPORT", "-o", tmp.resolve("o2.json").toString());
+        assertEquals(2, alias.code(), alias.err());
+        assertTrue(alias.err().contains("--dataset-domain:"), alias.err());
+
+        assertEquals(0, requests.get(), "a refused declaration must send nothing: " + requestLog);
+    }
+
+
+    /**
+     * CDC-T19 (CDC-X1, CDC-D8): {@code --dataset-domain} and {@code --cdash-scenario} travel as the
+     * raw declaration strings, every repetition kept and a scenario name with spaces intact; a
+     * server lacking {@code cdashScenarios} is refused naming {@code --cdash-scenario}.
+     */
+    @Test
+    void datasetDomainsAndCdashScenariosAreForwardedAsGiven(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "ae_export.csv", "lb.csv");
+
+        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--dataset-domain", "AE_EXPORT=AE", "--dataset-domain", "ae_export.csv=AE",
                 "--cdash-scenario", "LB=LB:Central Processing", "-o",
                 tmp.resolve("o.json").toString());
 
-        assertEquals(2, res.code());
-        assertTrue(res.err().contains("--cdash-scenario is not supported in --remote mode"),
-                res.err());
+        assertEquals(0, res.code(), res.err());
+        assertTrue(
+                startBody.get()
+                        .contains("\"datasetDomains\":[\"AE_EXPORT=AE\",\"ae_export.csv=AE\"]"),
+                startBody.get());
+        assertTrue(startBody.get().contains("\"cdashScenarios\":[\"LB=LB:Central Processing\"]"),
+                startBody.get());
+        assertFalse(postedRequest().has("collectedDates"), startBody.get());
+
+        infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\",\"capabilities\":"
+                + "[\"collectedDates.monthNames\",\"collectedDates.layouts\","
+                + "\"collectedDates.unknownTokens\",\"datasetDomains\"]}";
+        startBody.set(null);
+        RunResult lacking = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
+                "--cdash-scenario", "LB=LB:Central Processing", "-o",
+                tmp.resolve("o2.json").toString());
+        assertEquals(2, lacking.code(), lacking.err());
+        assertTrue(lacking.err().contains("does not take --cdash-scenario (cdashScenarios); run"
+                + " locally or upgrade the server."), lacking.err());
+        assertNull(startBody.get(), "a refused run must start no check");
     }
 
 
-    /**
-     * {@code PLAN-corej-engine-cdash-dates-scenarios} P1 (C-8, DS-D13): the REST surface takes no
-     * collected-date token sets yet, so {@code --date-unknown-token} with {@code --remote} is
-     * refused (exit 2), never silently dropped.
-     */
-    @Test
-    void dateUnknownTokenRejectedInRemoteMode(@TempDir Path tmp) throws Exception
+    /** After a refused probe: nothing but {@code GET /api/info} reached the server. */
+    private void assertNothingSentButTheProbe()
     {
-        Path data = studyDir(tmp, "mb.csv");
-
-        RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
-                "--date-unknown-token", "day=UN", "-o", tmp.resolve("o.json").toString());
-
-        assertEquals(2, res.code());
-        assertTrue(res.err().contains("--date-unknown-token is not supported in --remote mode"),
-                res.err());
-    }
-
-
-    /**
-     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511): the remote client forwards no
-     * collected-date convention, so {@code --date-month-names} and {@code --date-layout} with
-     * {@code --remote} are refused (exit 2) as {@code --date-unknown-token} is, never silently
-     * dropped.
-     */
-    @Test
-    void dateMonthNamesAndLayoutRejectedInRemoteMode(@TempDir Path tmp) throws Exception
-    {
-        Path data = studyDir(tmp, "mb.csv");
-
-        RunResult names = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
-                "--date-month-names", "ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC", "-o",
-                tmp.resolve("o.json").toString());
-        assertEquals(2, names.code());
-        assertTrue(names.err().contains("--date-month-names is not supported in --remote mode"),
-                names.err());
-
-        RunResult layout = runCapturingErr("--remote", baseUrl(), "-d", data.toString(),
-                "--date-layout", "DD.MM.YYYY", "-o", tmp.resolve("o2.json").toString());
-        assertEquals(2, layout.code());
-        assertTrue(layout.err().contains("--date-layout is not supported in --remote mode"),
-                layout.err());
+        assertTrue(infoRequests.get() > 0, "the run must have asked /api/info");
+        assertEquals(infoRequests.get(), requests.get(),
+                "only the probe may reach the server: " + requestLog);
+        assertEquals(0, uploads.get());
+        assertNull(startBody.get(), "a refused run must start no check");
     }
 
 
@@ -1117,8 +1278,15 @@ class CdiscValidateRemoteTest
                 authHeaders.add(auth);
             }
             byte[] reqBody = ex.getRequestBody().readAllBytes();
+            requests.incrementAndGet();
+            requestLog.add(method + " " + path);
 
-            if ("POST".equals(method) && "/api/sessions".equals(path))
+            if ("GET".equals(method) && "/api/info".equals(path))
+            {
+                infoRequests.incrementAndGet();
+                respond(ex, infoStatus, infoBody);
+            }
+            else if ("POST".equals(method) && "/api/sessions".equals(path))
             {
                 respond(ex, 201, "{\"sessionId\":\"s1\"}");
             }

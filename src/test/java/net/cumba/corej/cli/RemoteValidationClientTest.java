@@ -17,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.zip.GZIPOutputStream;
@@ -357,6 +358,81 @@ class RemoteValidationClientTest
         Recorded r = requests.poll();
         assertNotNull(r);
         assertEquals("Bearer xyz", r.authorization, "Authorization header must be sent when set");
+    }
+
+
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T15: {@code serverInfo()} asks
+     * {@code GET /api/info} with the configured {@code Authorization} header (a proxy in front of
+     * the server may demand it) and reads the service, the version and the capability list in the
+     * server's order.
+     */
+    @Test
+    void serverInfo_getsApiInfoAuthed_andParsesTheCapabilities() throws Exception
+    {
+        statusCode = 200;
+        responseBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\",\"capabilities\":"
+                + "[\"datasetDomains\",\"collectedDates.layouts\"]}";
+
+        RemoteValidationClient.ServerInfo info = client("Bearer xyz").serverInfo();
+
+        assertEquals(new RemoteValidationClient.ServerInfo(200, true, "corej-rest", "0.6.0",
+                List.of("datasetDomains", "collectedDates.layouts")), info);
+        Recorded r = requests.poll();
+        assertNotNull(r);
+        assertEquals("GET", r.method);
+        assertEquals("/api/info", r.path);
+        assertEquals("Bearer xyz", r.authorization, "the probe must go through authed(...)");
+    }
+
+
+    /**
+     * CDC-T15: a server released before the capability list sends none — reported as an empty list
+     * with the version it names, still readable (the caller refuses it by name).
+     */
+    @Test
+    void serverInfo_anAbsentCapabilityListIsEmptyWithTheVersion() throws Exception
+    {
+        statusCode = 200;
+        responseBody = "{\"service\":\"corej-rest\",\"version\":\"0.5.7\"}";
+
+        assertEquals(
+                new RemoteValidationClient.ServerInfo(200, true, "corej-rest", "0.5.7", List.of()),
+                client(null).serverInfo());
+    }
+
+
+    /** CDC-T15: a non-200 answer is reported as its status, never thrown. */
+    @Test
+    void serverInfo_aNon200IsReportedAsItsStatus() throws Exception
+    {
+        statusCode = 404;
+        responseBody = "{}";
+
+        assertEquals(new RemoteValidationClient.ServerInfo(404, false, "", "", List.of()),
+                client(null).serverInfo());
+    }
+
+
+    /**
+     * CDC-T15: a body that is not the info object — not JSON, a JSON array, or a
+     * {@code capabilities} that is not a list — is reported unreadable.
+     */
+    @Test
+    void serverInfo_anUnreadableBodyIsReportedUnreadable() throws Exception
+    {
+        statusCode = 200;
+        responseBody = "<html>login</html>";
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of()),
+                client(null).serverInfo());
+
+        responseBody = "[\"datasetDomains\"]";
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "", "", List.of()),
+                client(null).serverInfo());
+
+        responseBody = "{\"service\":\"s\",\"version\":\"1\",\"capabilities\":\"datasetDomains\"}";
+        assertEquals(new RemoteValidationClient.ServerInfo(200, false, "s", "1", List.of()),
+                client(null).serverInfo());
     }
 
 

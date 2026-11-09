@@ -295,8 +295,9 @@ pass **`--dataset-domain NAME=DOMAIN`** (repeatable; `NAME` is the member name, 
 without its file extension): `--dataset-domain AE_EXPORT=AE` makes `AE_EXPORT` an AE dataset for
 every rule, including `--TERM` and the library reads. A row-0 `DOMAIN` cell and a Define-XML
 declaration win over it; a supplemental or relationship dataset (`SUPP…`, `SQ…`, an `RDOMAIN`
-column) is never aliased. An alias that names no member is a warning. Local mode only:
-`--remote` refuses it (exit 2) until the REST surface takes it.
+column) is never aliased. An alias that names no member is a warning. Forwarded with `--remote`
+(the server must list it in `/api/info` capabilities): the declarations travel as given in the
+request's `datasetDomains`, see [Remote mode and the declarations](#remote-mode-and-the-declarations).
 
 ### CDASHIG scenarios (`--cdash-scenario`)
 
@@ -317,8 +318,8 @@ metadata store's exact, case-sensitive name. A declaration wins over the columns
 (exit 2) when it binds no CDASHIG, when the dataset's domain is not `DOMAIN`, or when the bound
 CDASHIG version has no such scenario (the message lists the domain's scenarios); a value without
 `:`, a blank part, or one dataset declared into two scenarios is a usage error (exit 2). A
-declaration that names no member is a warning. Local mode only: `--remote` refuses it (exit 2)
-until the REST surface takes it.
+declaration that names no member is a warning. Forwarded with `--remote` (the server must list it
+in `/api/info` capabilities): the declarations travel as given in the request's `cdashScenarios`.
 
 ### Collected dates (`--date-unknown-token`, `--date-month-names`, `--date-layout`)
 
@@ -331,7 +332,8 @@ tokens are a house convention with lenient defaults: day `UN`, `UNK`; month `UN`
 named replaces that part's defaults (`--date-unknown-token day=UN` reads `UNK-JAN-2020` as
 unreadable), the parts not named keep theirs, and an empty value (`day=`) leaves a part without an
 unknown token. A token is a word without `-`, a space or `:`; anything else is a usage error
-(exit 2). Local mode only: `--remote` refuses it (exit 2) until the REST surface takes it.
+(exit 2). Forwarded with `--remote` (the server must list it in `/api/info` capabilities), as the
+request's `collectedDates.unknownTokens` (only the parts named, merged per part).
 
 CDASHIG also admits a month in the local language and another unambiguous layout, but names
 neither, so the study **declares** them (G-511); undeclared, the reader is the house convention
@@ -344,8 +346,29 @@ are read beside `JAN`…`DEC`, in any letter case, by `format=` and by `date_fro
 two different dates (`06/08/2020` under `DD/MM/YYYY` and `MM/DD/YYYY`) is unreadable: the reader
 never guesses. A table not of twelve names, a name naming two months (also against an English
 abbreviation), a layout outside that vocabulary, or a token holding a declared layout's separator
-is a usage error (exit 2). Local mode only: `--remote` refuses both (exit 2); the REST service
-takes the same declaration as the request's `collectedDates`.
+is a usage error (exit 2). Forwarded with `--remote` (the server must list it in `/api/info`
+capabilities), as the request's `collectedDates.monthNames` (one table per occurrence) and
+`collectedDates.layouts`.
+
+#### Remote mode and the declarations
+
+A `--remote` run that declares any of `--dataset-domain`, `--cdash-scenario`,
+`--date-unknown-token`, `--date-month-names` or `--date-layout` first asks the server
+`GET /api/info` (with the same credentials as every other request) and needs each flag's
+capability in its `capabilities` list: `datasetDomains`, `cdashScenarios`,
+`collectedDates.unknownTokens`, `collectedDates.monthNames`, `collectedDates.layouts`. A server
+that lacks one — or lists none, as a server released before the list does, since it would run the
+check without the declaration — is refused before anything is uploaded (exit 2), naming its
+version and every flag it lacks:
+
+```text
+Error: the server at https://corej.example (corej-cdisc-rest 0.5.7) does not take --date-layout (collectedDates.layouts); run locally or upgrade the server.
+```
+
+A server that does not answer `GET /api/info` with 200, or answers it with a body that is not the
+info object, is refused alike. A run that declares none of the five makes no such request, and its
+check request carries none of the keys. A malformed declaration is a usage error before any
+request, as in local mode.
 
 ## ⭐ The rule corpus is bundled
 

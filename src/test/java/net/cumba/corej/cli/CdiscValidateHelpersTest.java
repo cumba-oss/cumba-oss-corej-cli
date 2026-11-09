@@ -97,6 +97,104 @@ class CdiscValidateHelpersTest
         assertFalse(req.containsKey("includeRules"));
         assertFalse(req.containsKey("excludeRules"));
         assertFalse(req.containsKey("datasetFilter"));
+        // CDC-D2: an undeclared run puts none of the three declaration keys
+        assertFalse(req.containsKey("collectedDates"));
+        assertFalse(req.containsKey("datasetDomains"));
+        assertFalse(req.containsKey("cdashScenarios"));
+    }
+
+
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} P4: each {@code collectedDates} sub-key
+     * is put only when declared — a run declaring layouts alone sends no month names and no unknown
+     * tokens.
+     */
+    @Test
+    void buildRemoteRequest_collectedDatesCarriesOnlyTheDeclaredParts() throws Exception
+    {
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        a.ruleThreads = 1;
+        a.dateLayouts = new ArrayList<>(List.of("DD.MM.YYYY", "YYYY/MM/DD"));
+
+        Map<String, Object> req = buildRemoteRequest(a, null, List.of());
+
+        assertEquals(Map.of("layouts", List.of("DD.MM.YYYY", "YYYY/MM/DD")),
+                req.get("collectedDates"));
+        assertFalse(req.containsKey("datasetDomains"));
+        assertFalse(req.containsKey("cdashScenarios"));
+    }
+
+
+    /**
+     * The unknown-part tokens travel merged per part as the local run reads them: a part named
+     * twice adds its tokens, its name case-folded; a part given no token declares none.
+     */
+    @Test
+    void buildRemoteRequest_unknownTokensAreMergedPerPart() throws Exception
+    {
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        a.ruleThreads = 1;
+        a.dateUnknownTokens = new ArrayList<>(List.of("day=UN", "DAY=UNK,UN", "month"));
+
+        Map<String, Object> req = buildRemoteRequest(a, null, List.of());
+
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("day", List.of("UN", "UNK"));
+        expected.put("month", List.of());
+        assertEquals(Map.of("unknownTokens", expected), req.get("collectedDates"));
+        assertEquals(List.of("day", "month"),
+                List.copyOf(((Map<String, Object>) ((Map<String, Object>) req.get("collectedDates"))
+                        .get("unknownTokens")).keySet()));
+    }
+
+
+    /**
+     * CDC-D1: the capability each declaring flag needs, in the request's order; none undeclared.
+     */
+    @Test
+    void declaredCapabilities_namesTheCapabilityOfEachFlagUsed()
+    {
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        assertTrue(CdiscValidate.declaredCapabilities(a).isEmpty());
+
+        a.cdashScenarios = new ArrayList<>(List.of("LB=LB:Central Processing"));
+        a.datasetDomains = new ArrayList<>(List.of("AE_EXPORT=AE"));
+        a.dateUnknownTokens = new ArrayList<>(List.of("day=UN"));
+        a.dateLayouts = new ArrayList<>(List.of("DD.MM.YYYY"));
+        a.dateMonthNames = new ArrayList<>(
+                List.of("ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC"));
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("--date-month-names", "collectedDates.monthNames");
+        expected.put("--date-layout", "collectedDates.layouts");
+        expected.put("--date-unknown-token", "collectedDates.unknownTokens");
+        expected.put("--dataset-domain", "datasetDomains");
+        expected.put("--cdash-scenario", "cdashScenarios");
+        Map<String, String> needed = CdiscValidate.declaredCapabilities(a);
+        assertEquals(expected, needed);
+        assertEquals(List.copyOf(expected.keySet()), List.copyOf(needed.keySet()));
+    }
+
+
+    /**
+     * CDC-D1: a server listing every needed capability is not refused; one that names itself by no
+     * service and version is called unnamed in the refusal.
+     */
+    @Test
+    void capabilityRefusal_acceptsAServerListingEveryNeededCapability()
+    {
+        Map<String, String> needed = Map.of("--dataset-domain", "datasetDomains");
+        assertNull(
+                CdiscValidate
+                        .capabilityRefusal("http://h",
+                                new RemoteValidationClient.ServerInfo(200, true, "corej-rest",
+                                        "0.6.0", List.of("cdashScenarios", "datasetDomains")),
+                                needed));
+        assertEquals(
+                "the server at http://h (unnamed) does not take --dataset-domain"
+                        + " (datasetDomains); run locally or upgrade the server.",
+                CdiscValidate.capabilityRefusal("http://h",
+                        new RemoteValidationClient.ServerInfo(200, true, "", "", List.of()),
+                        needed));
     }
 
 

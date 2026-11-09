@@ -147,30 +147,38 @@ import picocli.CommandLine.ParseResult;
  *        --dataset-domain &lt;NAME&gt;=&lt;DOMAIN&gt;   the CDISC domain of a dataset whose name is not its
  *                                          domain code and that has no DOMAIN column (a CDASH
  *                                          export AE_EXPORT=AE); repeatable. A DOMAIN column and
- *                                          a Define-XML declaration win over it. Refused with
- *                                          --remote (exit 2).
+ *                                          a Define-XML declaration win over it.
+ *                                          Forwarded with --remote (the server must list it
+ *                                          in /api/info capabilities).
  *        --cdash-scenario &lt;NAME&gt;=&lt;DOMAIN&gt;:&lt;SCENARIO&gt;  the CDASHIG scenario a dataset was
  *                                          collected in (split at the first ':'; the scenario
  *                                          name exactly as the store spells it); repeatable. A
  *                                          scenario the run's CDASHIG lacks, or a domain other
- *                                          than the dataset's, aborts (exit 2). Refused with
- *                                          --remote (exit 2).
+ *                                          than the dataset's, aborts (exit 2).
+ *                                          Forwarded with --remote (the server must list it
+ *                                          in /api/info capabilities).
  *        --date-unknown-token &lt;PART&gt;=&lt;TOKEN&gt;[,...]  the run's tokens for an unknown day, month
  *                                          or year of a collected date read with format=
  *                                          (PART is day, month or year); repeatable, each
  *                                          replacing that part's defaults (day UN,UNK; month
- *                                          UN,UNK; year UNK,UNKN). Refused with --remote (exit 2).
+ *                                          UN,UNK; year UNK,UNKN).
+ *                                          Forwarded with --remote (the server must list it
+ *                                          in /api/info capabilities).
  *        --date-month-names &lt;NAME&gt;,...  the study's 12 local-language month names, January
  *                                          first, read beside the English abbreviations by a
  *                                          collected date read with format= and by
  *                                          date_from_parts; repeatable, one table each. A table
  *                                          of another size, or a name naming two months, aborts
- *                                          (exit 2). Refused with --remote (exit 2).
+ *                                          (exit 2).
+ *                                          Forwarded with --remote (the server must list it
+ *                                          in /api/info capabilities).
  *        --date-layout &lt;LAYOUT&gt;           a collected-date layout the study declares (DD, MM
  *                                          or MON, YYYY in any order between two of - / .,
  *                                          e.g. DD.MM.YYYY), read beside DD-MON-YYYY;
  *                                          repeatable. A value two layouts read as two dates is
- *                                          unreadable. Refused with --remote (exit 2).
+ *                                          unreadable.
+ *                                          Forwarded with --remote (the server must list it
+ *                                          in /api/info capabilities).
  *   -rd, --reference-data &lt;path&gt;          additional reference library (a directory with a
  *                                          define.xml or a define.xml file directly). Members
  *                                          are visible to cross-dataset rules but never
@@ -688,42 +696,10 @@ public final class CdiscValidate
                     + "not a URI. The server reads the uploaded files.");
             return 2;
         }
-        if (!args.datasetDomains.isEmpty())
-        {
-            // P5 (CE-Q3 (a)): the REST surface takes no alias map yet (a later feature plan); a
-            // run without it would select different rules, so it is refused, never dropped
-            err.println("Error: --dataset-domain is not supported in --remote mode yet (run "
-                    + "locally, or name each dataset by its CDISC domain code).");
-            return 2;
-        }
-        if (!args.cdashScenarios.isEmpty())
-        {
-            // PLAN-corej-engine-cdash-scenarios DS-D5: the REST surface takes no declared
-            // scenarios yet; a run without them places datasets differently, so it is refused,
-            // never dropped
-            err.println("Error: --cdash-scenario is not supported in --remote mode yet (run "
-                    + "locally).");
-            return 2;
-        }
-        if (!args.dateUnknownTokens.isEmpty())
-        {
-            // PLAN-corej-engine-cdash-dates-scenarios DS-D13: the REST surface takes no token sets
-            // yet (E9's follow-up feature plan); a run without them reads collected dates by the
-            // server's defaults, so it is refused, never dropped
-            err.println("Error: --date-unknown-token is not supported in --remote mode yet (run "
-                    + "locally).");
-            return 2;
-        }
-        if (!args.dateMonthNames.isEmpty() || !args.dateLayouts.isEmpty())
-        {
-            // PLAN-corej-engine-pack-l-gaps P6 (G-511, EP-Q1 (a)): as --date-unknown-token — the
-            // remote client forwards no collected-date convention, and a run without it reads
-            // collected dates by the house convention, so it is refused, never dropped
-            err.println("Error: "
-                    + (args.dateMonthNames.isEmpty() ? "--date-layout" : "--date-month-names")
-                    + " is not supported in --remote mode yet (run locally).");
-            return 2;
-        }
+        // PLAN-feature-remote-collected-date-convention P4: --dataset-domain, --cdash-scenario
+        // and the three collected-date flags are forwarded (buildRemoteRequest), after the
+        // server's /api/info has said it reads each of them (CDC-D1, below); a malformed
+        // declaration never gets here — Args.parse refuses it before any request
         if (args.outputFormats.stream().anyMatch("xlsx"::equalsIgnoreCase))
         {
             // The remote client fetches the JSON report (v1) / v2 report verbatim; it does not
@@ -783,6 +759,20 @@ public final class CdiscValidate
         RemoteValidationClient client = new RemoteValidationClient(baseUrl, remote.authHeader());
         try
         {
+            // CDC-D1: a server that would ignore a declared key would run the check undeclared,
+            // silently — so a declared run asks /api/info first and is refused, before any
+            // upload, by a server that does not list every key it needs. CDC-D2: an undeclared
+            // run makes no probe at all.
+            Map<String, String> needed = declaredCapabilities(args);
+            if (!needed.isEmpty())
+            {
+                String refusal = capabilityRefusal(baseUrl, client.serverInfo(), needed);
+                if (refusal != null)
+                {
+                    err.println("Error: " + refusal);
+                    return 2;
+                }
+            }
             String sessionId = client.createSession();
             LOGGER.log(System.Logger.Level.INFO, "Remote session created: {0}", sessionId);
 
@@ -1287,7 +1277,129 @@ public final class CdiscValidate
         // JSON display value ("Warning"), which the server's parser accepts.
         putIfNotNull(req, "maxErrorsPerRule", args.maxErrorsPerRule);
         putIfNotNull(req, "severityThreshold", args.severityThreshold);
+        // PLAN-feature-remote-collected-date-convention P4: the run's declarations travel as the
+        // REST request states them, each key only when declared (CDC-D2: an undeclared run puts
+        // none of them, so its request stays byte-identical)
+        Map<String, Object> collectedDates = new LinkedHashMap<>();
+        if (!args.dateMonthNames.isEmpty())
+        {
+            // one table per occurrence, split as the local path splits it
+            List<List<String>> tables = new ArrayList<>();
+            for (String table : args.dateMonthNames)
+            {
+                tables.add(List.of(table.split(",", -1)));
+            }
+            collectedDates.put("monthNames", tables);
+        }
+        if (!args.dateLayouts.isEmpty())
+        {
+            collectedDates.put("layouts", new ArrayList<>(args.dateLayouts));
+        }
+        if (!args.dateUnknownTokens.isEmpty())
+        {
+            // only the parts the user named; an empty list declares none
+            Map<String, List<String>> unknownTokens = new LinkedHashMap<>();
+            declaredUnknownTokens(args.dateUnknownTokens)
+                    .forEach((part, tokens) -> unknownTokens.put(part, new ArrayList<>(tokens)));
+            collectedDates.put("unknownTokens", unknownTokens);
+        }
+        if (!collectedDates.isEmpty())
+        {
+            req.put("collectedDates", collectedDates);
+        }
+        if (!args.datasetDomains.isEmpty())
+        {
+            // CDC-D8: the raw NAME=DOMAIN strings, every repetition kept, so the server's engine
+            // sees a dataset declared with two domains as the local run does
+            req.put("datasetDomains", new ArrayList<>(args.datasetDomains));
+        }
+        if (!args.cdashScenarios.isEmpty())
+        {
+            req.put("cdashScenarios", new ArrayList<>(args.cdashScenarios));
+        }
         return req;
+    }
+
+
+    /**
+     * The {@code /api/info} capability each declaring flag of the run needs (CDC-D1), flag →
+     * capability in the request's order; empty for an undeclared run, which then makes no probe
+     * (CDC-D2).
+     *
+     * @param args
+     *            the parsed arguments
+     * @return flag → capability for every flag the run uses
+     */
+    static Map<String, String> declaredCapabilities(Args args)
+    {
+        Map<String, String> needed = new LinkedHashMap<>();
+        if (!args.dateMonthNames.isEmpty())
+        {
+            needed.put("--date-month-names", "collectedDates.monthNames");
+        }
+        if (!args.dateLayouts.isEmpty())
+        {
+            needed.put("--date-layout", "collectedDates.layouts");
+        }
+        if (!args.dateUnknownTokens.isEmpty())
+        {
+            needed.put("--date-unknown-token", "collectedDates.unknownTokens");
+        }
+        if (!args.datasetDomains.isEmpty())
+        {
+            needed.put("--dataset-domain", "datasetDomains");
+        }
+        if (!args.cdashScenarios.isEmpty())
+        {
+            needed.put("--cdash-scenario", "cdashScenarios");
+        }
+        return needed;
+    }
+
+
+    /**
+     * Why the server must not get this declared run (CDC-D1), or {@code null} when it lists every
+     * capability the run needs. A non-200 answer, an unreadable body and an absent
+     * {@code capabilities} list (a server released before the list existed, which would ignore the
+     * keys) are each a refusal; a missing capability names every flag the server lacks.
+     *
+     * @param baseUrl
+     *            the {@code --remote} URL, as the refusal names it
+     * @param info
+     *            the server's {@code GET /api/info} answer
+     * @param needed
+     *            flag → capability, from {@link #declaredCapabilities}
+     * @return the refusal text (without the {@code Error: } prefix), or {@code null}
+     */
+    static @Nullable String capabilityRefusal(String baseUrl,
+            RemoteValidationClient.ServerInfo info, Map<String, String> needed)
+    {
+        String remedy = "; run locally or upgrade the server.";
+        if (info.status() != 200)
+        {
+            return "the server at " + baseUrl + " did not answer GET /api/info (HTTP "
+                    + info.status() + ")" + remedy;
+        }
+        if (!info.readable())
+        {
+            return "the server at " + baseUrl + " answered GET /api/info with an unreadable body"
+                    + remedy;
+        }
+        List<String> lacking = new ArrayList<>();
+        needed.forEach((flag, capability) ->
+        {
+            if (!info.capabilities().contains(capability))
+            {
+                lacking.add(flag + " (" + capability + ")");
+            }
+        });
+        if (lacking.isEmpty())
+        {
+            return null;
+        }
+        String named = (info.service() + " " + info.version()).strip();
+        return "the server at " + baseUrl + " (" + (named.isEmpty() ? "unnamed" : named)
+                + ") does not take " + String.join(", ", lacking) + remedy;
     }
 
 
@@ -2134,8 +2246,7 @@ public final class CdiscValidate
                 .defineVersion(args.defineVersion).includeRules(args.includeRules)
                 .excludeRules(args.excludeRules).rulesDir(args.rulesDir)
                 .rulesPackages(args.rulesPackages).rulesFiles(args.rulesFiles)
-                .datasetFilter(args.datasets)
-                .datasetDomainAliases(datasetDomainAliases(args.datasetDomains))
+                .datasetFilter(args.datasets).datasetDomainAliasDeclarations(args.datasetDomains)
                 .datasetCdashScenarioDeclarations(args.cdashScenarios)
                 .collectedDateTokens(collectedDateConvention(args)).ruleThreads(args.ruleThreads)
                 .dictionariesDir(args.dictionariesDir).dictionaryVersions(args.dictionaryVersions())
@@ -2988,7 +3099,10 @@ public final class CdiscValidate
                 "                                   DOMAIN column (e.g. AE_EXPORT=AE); repeatable.");
         out.println(
                 "                                   A DOMAIN column and a Define-XML declaration");
-        out.println("                                   win over it. Local mode only.");
+        out.println("                                   win over it.");
+        out.println(
+                "                                   Forwarded with --remote (the server must list");
+        out.println("                                   it in /api/info capabilities).");
         out.println("       --cdash-scenario <NAME>=<DOMAIN>:<SCENARIO>  the CDASHIG scenario a");
         out.println(
                 "                                   dataset was collected in (split at the first");
@@ -2996,7 +3110,9 @@ public final class CdiscValidate
                 "                                   ':'; the store's exact name); repeatable. An");
         out.println(
                 "                                   unknown scenario or another domain aborts.");
-        out.println("                                   Local mode only.");
+        out.println(
+                "                                   Forwarded with --remote (the server must list");
+        out.println("                                   it in /api/info capabilities).");
         out.println("       --date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an");
         out.println(
                 "                                   unknown day, month or year of a collected date");
@@ -3005,13 +3121,18 @@ public final class CdiscValidate
         out.println("                                   repeatable; replaces that part's defaults");
         out.println(
                 "                                   (day UN,UNK; month UN,UNK; year UNK,UNKN).");
-        out.println("                                   Local mode only.");
+        out.println(
+                "                                   Forwarded with --remote (the server must list");
+        out.println("                                   it in /api/info capabilities).");
         out.println("       --date-month-names <NAME>,..  the study's 12 local-language month");
         out.println(
                 "                                   names, January first, read beside JAN..DEC");
         out.println(
                 "                                   (format= and date_from_parts); repeatable,");
-        out.println("                                   one table each. Local mode only.");
+        out.println("                                   one table each.");
+        out.println(
+                "                                   Forwarded with --remote (the server must list");
+        out.println("                                   it in /api/info capabilities).");
         out.println("       --date-layout <LAYOUT>  a collected-date layout the study declares");
         out.println(
                 "                                   (DD, MM or MON, YYYY between two of - / .,");
@@ -3019,7 +3140,10 @@ public final class CdiscValidate
                 "                                   e.g. DD.MM.YYYY), read beside DD-MON-YYYY;");
         out.println(
                 "                                   repeatable; a value two layouts read as two");
-        out.println("                                   dates is unreadable. Local mode only.");
+        out.println("                                   dates is unreadable.");
+        out.println(
+                "                                   Forwarded with --remote (the server must list");
+        out.println("                                   it in /api/info capabilities).");
         out.println(
                 "  -rd, --reference-data <path>     extra reference library (dir with define.xml");
         out.println(
@@ -3920,8 +4044,9 @@ public final class CdiscValidate
             // domains for one dataset)
             try
             {
-                StudyValidationParams.builder()
-                        .datasetDomainAliases(datasetDomainAliases(a.datasetDomains));
+                // CDC-D9: the engine's own parser of the raw declarations (every repetition
+                // kept, so one dataset declared with two domains is refused)
+                StudyValidationParams.builder().datasetDomainAliasDeclarations(a.datasetDomains);
             }
             catch (IllegalArgumentException e)
             {
@@ -4167,6 +4292,30 @@ public final class CdiscValidate
     static net.cumba.corej.core.expr.eval.CollectedDateTokens collectedDateTokens(
             List<String> declarations)
     {
+        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
+        for (Map.Entry<String, Set<String>> e : declaredUnknownTokens(declarations).entrySet())
+        {
+            tokens = tokens.with(e.getKey(), e.getValue());
+        }
+        return tokens;
+    }
+
+
+    /**
+     * The {@code --date-unknown-token PART=TOKEN[,TOKEN…]} declarations merged per part: the part
+     * name stripped and lower-cased, a part named again adding its tokens, each part's tokens an
+     * ordered set without blanks (an empty value: the part declares none). It serves both the local
+     * run ({@link #collectedDateTokens}) and the {@code --remote} request's
+     * {@code collectedDates.unknownTokens} ({@code PLAN-feature-remote-collected-date-convention}
+     * P4), so the two read one declaration alike. The part names are not checked here — the
+     * engine's {@code CollectedDateTokens.with} refuses an unknown one.
+     *
+     * @param declarations
+     *            the {@code PART=TOKEN[,TOKEN…]} values as given ({@code PART} alone: no token)
+     * @return part → its tokens, in the order first named
+     */
+    static Map<String, Set<String>> declaredUnknownTokens(List<String> declarations)
+    {
         Map<String, Set<String>> byPart = new LinkedHashMap<>();
         for (String d : declarations)
         {
@@ -4182,12 +4331,7 @@ public final class CdiscValidate
                 }
             }
         }
-        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
-        for (Map.Entry<String, Set<String>> e : byPart.entrySet())
-        {
-            tokens = tokens.with(e.getKey(), e.getValue());
-        }
-        return tokens;
+        return byPart;
     }
 
 
@@ -4218,39 +4362,6 @@ public final class CdiscValidate
             convention = convention.withLayout(layout);
         }
         return convention;
-    }
-
-
-    /**
-     * The run's {@code --dataset-domain NAME=DOMAIN} declarations as the alias map
-     * {@code StudyValidationParams.Builder#datasetDomainAliases} takes, split at the first
-     * {@code =} ({@code NAME} alone: a blank domain, which the builder refuses). One name declared
-     * twice with two domains is refused here — the twin of E9b T2 review L2: picocli's map option
-     * kept the last silently, so the builder's conflict check never saw the first.
-     *
-     * @param declarations
-     *            the {@code NAME=DOMAIN} values as given
-     * @return name → domain, in order
-     * @throws IllegalArgumentException
-     *             when one name is declared with two domains (letter case aside)
-     */
-    static Map<String, String> datasetDomainAliases(List<String> declarations)
-    {
-        Map<String, String> out = new LinkedHashMap<>();
-        for (String d : declarations)
-        {
-            int eq = d.indexOf('=');
-            String name = eq < 0 ? d : d.substring(0, eq);
-            String domain = eq < 0 ? "" : d.substring(eq + 1);
-            String earlier = out.putIfAbsent(name, domain);
-            if (earlier != null && !earlier.strip().equalsIgnoreCase(domain.strip()))
-            {
-                throw new IllegalArgumentException(
-                        "dataset " + name.strip() + " is aliased to two domains: " + earlier.strip()
-                                + " and " + domain.strip());
-            }
-        }
-        return out;
     }
 
     static final class UsageException extends RuntimeException

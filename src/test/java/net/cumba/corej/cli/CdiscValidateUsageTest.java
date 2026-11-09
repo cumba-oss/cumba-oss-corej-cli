@@ -65,23 +65,28 @@ class CdiscValidateUsageTest
             "--dataset-domain <NAME>=<DOMAIN>  the CDISC domain of a dataset whose",
             "name is not its domain code and that has no",
             "DOMAIN column (e.g. AE_EXPORT=AE); repeatable.",
-            "A DOMAIN column and a Define-XML declaration", "win over it. Local mode only.",
+            "A DOMAIN column and a Define-XML declaration", "win over it.",
+            "Forwarded with --remote (the server must list", "it in /api/info capabilities).",
             "--cdash-scenario <NAME>=<DOMAIN>:<SCENARIO>  the CDASHIG scenario a",
             "dataset was collected in (split at the first",
             "':'; the store's exact name); repeatable. An",
-            "unknown scenario or another domain aborts.", "Local mode only.",
+            "unknown scenario or another domain aborts.",
+            "Forwarded with --remote (the server must list", "it in /api/info capabilities).",
             "--date-unknown-token <PART>=<TOKEN>[,..]  the run's tokens for an",
             "unknown day, month or year of a collected date",
             "read with format= (PART day, month or year);",
             "repeatable; replaces that part's defaults",
-            "(day UN,UNK; month UN,UNK; year UNK,UNKN).", "Local mode only.",
+            "(day UN,UNK; month UN,UNK; year UNK,UNKN).",
+            "Forwarded with --remote (the server must list", "it in /api/info capabilities).",
             "--date-month-names <NAME>,..  the study's 12 local-language month",
             "names, January first, read beside JAN..DEC",
-            "(format= and date_from_parts); repeatable,", "one table each. Local mode only.",
+            "(format= and date_from_parts); repeatable,", "one table each.",
+            "Forwarded with --remote (the server must list", "it in /api/info capabilities).",
             "--date-layout <LAYOUT>  a collected-date layout the study declares",
             "(DD, MM or MON, YYYY between two of - / .,",
             "e.g. DD.MM.YYYY), read beside DD-MON-YYYY;",
-            "repeatable; a value two layouts read as two", "dates is unreadable. Local mode only.",
+            "repeatable; a value two layouts read as two", "dates is unreadable.",
+            "Forwarded with --remote (the server must list", "it in /api/info capabilities).",
             "-rd, --reference-data <path>", "extra reference library (dir with define.xml",
             "or define.xml directly); repeatable. Use to",
             "provide SDTM data when validating ADaM.", "-t,  --threads <n>",
@@ -213,7 +218,12 @@ class CdiscValidateUsageTest
         // before --date-unknown-token.
         // 193 since PLAN-corej-engine-pack-l-gaps P6 (G-511): the 4-line --date-month-names and
         // the 5-line --date-layout entries after --date-unknown-token.
-        assertEquals(193, lineCount, "help banner line count changed: " + lineCount);
+        // 201 since PLAN-feature-remote-collected-date-convention P4: the five declaring flags are
+        // forwarded with --remote, and each entry's "Local mode only." became the two-line
+        // "Forwarded with --remote (the server must list / it in /api/info capabilities)." (+1
+        // for --cdash-scenario and --date-unknown-token, whose old note had a line of its own; +2
+        // for --dataset-domain, --date-month-names and --date-layout, whose note shared a line).
+        assertEquals(201, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();
