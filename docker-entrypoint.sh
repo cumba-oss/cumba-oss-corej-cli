@@ -110,8 +110,8 @@ fi
 # The unified CDISC metadata store.
 #
 # The Dockerfile sets CDISC_METADATA_STORE to /app/metadata/metadata-cache.zip so
-# it lands on a directory an operator can mount, NOT on the engine's own default
-# ~/.cumbaDataBrowser/metadata-cache.zip — which, with this image's
+# it lands on a directory an operator can mount, NOT on the application's mapped
+# default (cdisc.metadata.store.default, ~/.cumbaDataBrowser/metadata-cache.zip) — which, with this image's
 # `useradd --home-dir /app`, is an image-layer path inside a container that runs
 # once and exits. Re-defaulted here as well so a `docker run` against a stripped
 # environment behaves the same, and exported so the JVM sees it either way.

@@ -141,8 +141,9 @@ ENV COREJ_DICTIONARIES_DIR=/app/dictionaries
 # reads it. Same rationale as the dictionary store above, and deliberately NOT
 # under /data for the same reason: /data is the caller's bind mount for the study
 # under validation.
-# ⚠⚠ Without this ENV the engine's own default applies —
-# ~/.cumbaDataBrowser/metadata-cache.zip — and the user created above has
+# ⚠⚠ Without this ENV the application's mapped default applies (the CLI sets the
+# store's default tier, cdisc.metadata.store.default, to
+# ~/.cumbaDataBrowser/metadata-cache.zip), and the user created above has
 # --home-dir /app, so that is /app/.cumbaDataBrowser/metadata-cache.zip: an
 # IMAGE-LAYER path in a container that runs once and exits. A `--seed-cache` run
 # would write it and lose it on exit, silently, and every later run would still

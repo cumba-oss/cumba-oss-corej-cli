@@ -102,6 +102,43 @@ class CdiscValidateMainTest
     }
 
 
+    /**
+     * {@code mainExitCode} maps the store's default tier onto {@code <user.home>/.cumbaDataBrowser}
+     * before the run (PLAN-feature-profile-directory 2.4, PD-Q4), and only that tier.
+     */
+    @Test
+    void mainExitCode_mapsTheStoresDefaultTierOntoTheHomeStoreFirst() throws Exception
+    {
+        String key = net.cumba.datatable.metadatacache.MetadataCacheLocator.SP_METADATA_STORE_DEFAULT;
+        String saved = System.getProperty(key);
+        try
+        {
+            System.clearProperty(key);
+
+            CdiscValidate.mainExitCode(new String[]
+            {
+                    "--totally-bogus"
+            });
+
+            assertEquals(
+                    java.nio.file.Path.of(System.getProperty("user.home"))
+                            .resolve(".cumbaDataBrowser").resolve("metadata-cache.zip").toString(),
+                    System.getProperty(key));
+        }
+        finally
+        {
+            if (saved == null)
+            {
+                System.clearProperty(key);
+            }
+            else
+            {
+                System.setProperty(key, saved);
+            }
+        }
+    }
+
+
     /** No configuration resource is no configuration change and no warning. */
     @Test
     void loadLoggingConfiguration_withNoStreamChangesNothing()

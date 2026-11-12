@@ -1397,10 +1397,10 @@ class CdiscValidateHelpersTest
         throws Exception
     {
         String savedStore = System.getProperty(STORE_PROPERTY);
-        String savedHome = System.getProperty("user.home");
+        String savedDefault = System.getProperty(STORE_DEFAULT_PROPERTY);
         try
         {
-            System.setProperty("user.home", dir.resolve("home").toString());
+            System.setProperty(STORE_DEFAULT_PROPERTY, dir.resolve("absent.zip").toString());
             System.clearProperty(STORE_PROPERTY);
 
             Runnable restore = applyMetadataStoreConfiguration("named.zip");
@@ -1416,15 +1416,16 @@ class CdiscValidateHelpersTest
         }
         finally
         {
-            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_DEFAULT_PROPERTY, savedDefault);
             restoreProperty(STORE_PROPERTY, savedStore);
         }
     }
 
 
     /**
-     * Without {@code -ca}, the app-default store is published only when it exists AND nothing is
-     * configured — a configured store is never overridden.
+     * Without {@code -ca}, the app-default store (the store's default tier) is published only when
+     * it exists AND nothing is configured — a configured store is never overridden, and with no
+     * default tier there is nothing to publish.
      */
     @Test
     void applyMetadataStoreConfiguration_publishesTheAppDefaultOnlyWhenItExistsAndNothingIsConfigured(
@@ -1435,20 +1436,24 @@ class CdiscValidateHelpersTest
         // case pins, and a JVM cannot clear its own environment.
         assertNull(System.getenv(STORE_ENV), "unset " + STORE_ENV + " before running these tests");
         String savedStore = System.getProperty(STORE_PROPERTY);
-        String savedHome = System.getProperty("user.home");
+        String savedDefault = System.getProperty(STORE_DEFAULT_PROPERTY);
         try
         {
-            Path home = dir.resolve("home");
-            System.setProperty("user.home", home.toString());
+            Path appDefault = dir.resolve("app").resolve("metadata-cache.zip");
             System.clearProperty(STORE_PROPERTY);
+            System.clearProperty(STORE_DEFAULT_PROPERTY);
 
+            Runnable unmapped = applyMetadataStoreConfiguration(null);
+            assertNull(System.getProperty(STORE_PROPERTY), "no default tier, nothing to publish");
+            unmapped.run();
+
+            System.setProperty(STORE_DEFAULT_PROPERTY, appDefault.toString());
             Runnable absent = applyMetadataStoreConfiguration(null);
             assertNull(System.getProperty(STORE_PROPERTY),
                     "no app-default store, nothing to publish");
             absent.run();
 
-            Path appDefault = Files.createDirectories(home.resolve(".cumbaDataBrowser"))
-                    .resolve("metadata-cache.zip");
+            Files.createDirectories(appDefault.getParent());
             Files.write(appDefault, new byte[]
             {
                     0
@@ -1467,15 +1472,16 @@ class CdiscValidateHelpersTest
         }
         finally
         {
-            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_DEFAULT_PROPERTY, savedDefault);
             restoreProperty(STORE_PROPERTY, savedStore);
         }
     }
 
 
     /**
-     * The seed target: {@code -ca} wins, then the configured store, then the app default — which,
-     * being a target to create, is used whether or not it exists.
+     * The seed target: {@code -ca} wins, then the configured store, then the app default (the
+     * default tier) — which, being a target to create, is used whether or not it exists; with none
+     * of them the seed is a usage error naming all three.
      */
     @Test
     void resolveSeedTargetStore_caThenTheConfiguredStoreThenTheAppDefault(
@@ -1486,11 +1492,11 @@ class CdiscValidateHelpersTest
         // case pins, and a JVM cannot clear its own environment.
         assertNull(System.getenv(STORE_ENV), "unset " + STORE_ENV + " before running these tests");
         String savedStore = System.getProperty(STORE_PROPERTY);
-        String savedHome = System.getProperty("user.home");
+        String savedDefault = System.getProperty(STORE_DEFAULT_PROPERTY);
         try
         {
-            Path home = dir.resolve("home");
-            System.setProperty("user.home", home.toString());
+            Path appDefault = dir.resolve("app").resolve("metadata-cache.zip");
+            System.setProperty(STORE_DEFAULT_PROPERTY, appDefault.toString());
             System.clearProperty(STORE_PROPERTY);
             CdiscValidate.Args a = new CdiscValidate.Args();
 
@@ -1507,12 +1513,68 @@ class CdiscValidateHelpersTest
             assertEquals(Path.of("configured.zip").toAbsolutePath(), resolveSeedTargetStore(a));
 
             System.clearProperty(STORE_PROPERTY);
-            assertEquals(home.resolve(".cumbaDataBrowser").resolve("metadata-cache.zip")
-                    .toAbsolutePath(), resolveSeedTargetStore(a));
+            assertEquals(appDefault.toAbsolutePath(), resolveSeedTargetStore(a));
+
+            System.clearProperty(STORE_DEFAULT_PROPERTY);
+            java.lang.reflect.InvocationTargetException none = assertThrows(
+                    java.lang.reflect.InvocationTargetException.class,
+                    () -> resolveSeedTargetStore(a));
+            assertTrue(none.getCause() instanceof CdiscValidate.UsageException, none::toString);
+            assertEquals(
+                    "No metadata store to seed: pass -ca, or set CDISC_METADATA_STORE, "
+                            + "cdisc.metadata.store or cdisc.metadata.store.default.",
+                    none.getCause().getMessage());
         }
         finally
         {
-            restoreProperty("user.home", savedHome);
+            restoreProperty(STORE_DEFAULT_PROPERTY, savedDefault);
+            restoreProperty(STORE_PROPERTY, savedStore);
+        }
+    }
+
+
+    /**
+     * The CLI's row of the PLAN-feature-profile-directory path matrix (PD-Q4: today's path): the
+     * default tier is mapped onto {@code <home>/.cumbaDataBrowser/metadata-cache.zip}, never over a
+     * value set from outside, and never into the engine's {@code cdisc.metadata.store}; an absent
+     * or unusable home falls back to the working directory, as the former library default did.
+     */
+    @Test
+    void publishApplicationDefaults_mapsTheDefaultTierOntoTheHomeStore(
+            @org.junit.jupiter.api.io.TempDir Path dir)
+    {
+        String savedStore = System.getProperty(STORE_PROPERTY);
+        String savedDefault = System.getProperty(STORE_DEFAULT_PROPERTY);
+        try
+        {
+            System.clearProperty(STORE_PROPERTY);
+            System.clearProperty(STORE_DEFAULT_PROPERTY);
+
+            CdiscValidate.publishApplicationDefaults(dir.toString());
+            assertEquals(dir.resolve(".cumbaDataBrowser").resolve("metadata-cache.zip").toString(),
+                    System.getProperty(STORE_DEFAULT_PROPERTY));
+            assertNull(System.getProperty(STORE_PROPERTY),
+                    "only the default tier: the engine's store property stays unset");
+
+            System.setProperty(STORE_DEFAULT_PROPERTY, "/srv/store.zip");
+            CdiscValidate.publishApplicationDefaults(dir.toString());
+            assertEquals("/srv/store.zip", System.getProperty(STORE_DEFAULT_PROPERTY),
+                    "a value set from outside is kept");
+
+            System.setProperty(STORE_DEFAULT_PROPERTY, " ");
+            CdiscValidate.publishApplicationDefaults(null);
+            assertEquals(
+                    Path.of(".").resolve(".cumbaDataBrowser").resolve("metadata-cache.zip")
+                            .toString(),
+                    System.getProperty(STORE_DEFAULT_PROPERTY),
+                    "a blank value counts as unset; no home: the working directory");
+
+            assertEquals(Path.of(".").resolve(".cumbaDataBrowser"),
+                    CdiscValidate.applicationDirectory("bad\0home"));
+        }
+        finally
+        {
+            restoreProperty(STORE_DEFAULT_PROPERTY, savedDefault);
             restoreProperty(STORE_PROPERTY, savedStore);
         }
     }
@@ -1520,6 +1582,8 @@ class CdiscValidateHelpersTest
     private static final String STORE_ENV = net.cumba.datatable.metadatacache.MetadataCacheLocator.ENV_METADATA_STORE;
 
     private static final String STORE_PROPERTY = net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory.STORE_PROPERTY;
+
+    private static final String STORE_DEFAULT_PROPERTY = net.cumba.datatable.metadatacache.MetadataCacheLocator.SP_METADATA_STORE_DEFAULT;
 
     private static void restoreProperty(String aKey, String aSaved)
     {

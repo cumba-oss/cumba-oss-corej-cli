@@ -283,6 +283,15 @@ public final class CdiscValidate
      */
     private static final ReportManager REPORT_MANAGER = ServiceReportManager.getInstance();
 
+    /** JDK logging: the CLI's logging.properties configures the JUL root. */
+    private static final System.Logger LOG = System.getLogger(CdiscValidate.class.getName());
+
+    /** The data browser's per-user application directory, the home of the default store. */
+    private static final String APP_DIR_NAME = ".cumbaDataBrowser";
+
+    /** The default store's file name in {@link #APP_DIR_NAME}. */
+    private static final String APP_STORE_FILE_NAME = "metadata-cache.zip";
+
     /** The xlsx writer's declared per-sheet row cap; the option {@code -mr} feeds. */
     private static final String MAX_ROWS_PER_SHEET = "maxRowsPerSheet";
 
@@ -457,9 +466,10 @@ public final class CdiscValidate
 
     /**
      * Everything {@link #main(String[])} does except {@code System.exit} (F65, a test seam: JDK 25
-     * has no in-JVM way to trap an exit). Loads {@code /logging.properties} from the classpath when
-     * present (a read failure only prints a warning to stderr), then runs the CLI on
-     * {@code System.out} / {@code System.err} with the production download bindings.
+     * has no in-JVM way to trap an exit). Publishes the application's default store first
+     * ({@link #publishApplicationDefaults(String)}), then loads {@code /logging.properties} from
+     * the classpath when present (a read failure only prints a warning to stderr), then runs the
+     * CLI on {@code System.out} / {@code System.err} with the production download bindings.
      *
      * @param args
      *            the command-line options.
@@ -469,6 +479,9 @@ public final class CdiscValidate
      */
     static int mainExitCode(String[] args) throws Exception
     {
+        // PLAN-feature-profile-directory 2.4 (PD-Q4): the library input first, so every path that
+        // reaches the store resolution sees it
+        publishApplicationDefaults(System.getProperty("user.home"));
         // The dataviewer's net.cumba.license.LicenseGate call was stripped on copy: OSS
         // distribution, no licence gate.
         loadLoggingConfiguration(CdiscValidate.class.getResourceAsStream("/logging.properties"),
@@ -631,12 +644,64 @@ public final class CdiscValidate
 
 
     /**
+     * Maps the library input of the metadata store's default tier onto this application's path
+     * (PLAN-feature-profile-directory 2.4, PD-Q4: the CLI keeps today's path and knows no profile):
+     * publishes {@code cdisc.metadata.store.default} as
+     * {@code <home>/.cumbaDataBrowser/metadata-cache.zip} unless it is already set (non-blank). The
+     * libraries name no application directory (that plan's rule (A)); only this tier is published,
+     * never the engine's {@code cdisc.metadata.store}. Dictionary formats are off in this CLI
+     * ({@code LocalDataTableManager(false)}), so it maps no dictionaries input.
+     *
+     * @param aUserHome
+     *            the {@code user.home} value; absent or not a usable path, the working directory
+     *            stands in (logged), as the former library default did.
+     */
+    static void publishApplicationDefaults(@Nullable String aUserHome)
+    {
+        String current = System.getProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT);
+        if (current == null || current.isBlank())
+        {
+            System.setProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT,
+                    applicationDirectory(aUserHome).resolve(APP_STORE_FILE_NAME).toString());
+        }
+    }
+
+
+    /**
+     * The data browser's per-user application directory under {@code aUserHome}, the directory the
+     * CLI's default store has always lived in.
+     *
+     * @param aUserHome
+     *            the {@code user.home} value, or {@code null}.
+     * @return {@code <home>/.cumbaDataBrowser}; under the working directory when the home is absent
+     *         or not a usable path (logged).
+     */
+    static Path applicationDirectory(@Nullable String aUserHome)
+    {
+        String home = aUserHome == null ? "." : aUserHome;
+        Path base;
+        try
+        {
+            base = Path.of(home);
+        }
+        catch (InvalidPathException ex)
+        {
+            LOG.log(System.Logger.Level.WARNING, "Ignoring unusable user.home \"" + home + "\": "
+                    + ex.getMessage() + " Falling back to the working directory.");
+            base = Path.of(".");
+        }
+        return base.resolve(APP_DIR_NAME);
+    }
+
+
+    /**
      * Publishes the store the run should use into {@code cdisc.metadata.store}: an explicit
      * {@code -ca} wins over the application default here; otherwise, when neither the engine's
-     * environment variable nor the system property is set, the application default
-     * ({@code ~/.cumbaDataBrowser/metadata-cache.zip}) is published — if it actually exists — so a
-     * store seeded at the default location is found with zero configuration. An explicit
-     * configuration is never overridden.
+     * environment variable nor the system property is set, the application default (the store's
+     * default tier, {@code cdisc.metadata.store.default}, which {@link #mainExitCode(String[])}
+     * maps onto {@code ~/.cumbaDataBrowser/metadata-cache.zip}) is published — if it actually
+     * exists — so a store seeded at the default location is found with zero configuration. An
+     * explicit configuration is never overridden.
      *
      * <p>
      * ⚠⚠ This is <b>not</b> what makes {@code -ca} beat an ambient {@code CDISC_METADATA_STORE}
@@ -663,8 +728,8 @@ public final class CdiscValidate
         }
         else if (MetadataCacheLocator.configuredStore() == null)
         {
-            Path fallback = MetadataCacheLocator.defaultStore();
-            if (Files.isRegularFile(fallback))
+            Path fallback = MetadataCacheLocator.configuredDefaultStore().orElse(null);
+            if (fallback != null && Files.isRegularFile(fallback))
             {
                 target = fallback.toString();
             }
@@ -1500,7 +1565,8 @@ public final class CdiscValidate
         }
 
         // Target resolution: -ca wins, else the engine's CDISC_METADATA_STORE /
-        // cdisc.metadata.store, else the app default (~/.cumbaDataBrowser/metadata-cache.zip).
+        // cdisc.metadata.store, else the app default (the default tier, mapped onto
+        // ~/.cumbaDataBrowser/metadata-cache.zip).
         // ⚠ Unlike a READ, the target need not exist — seeding is what creates it — so this does
         // not go through StoreMetadataProviderFactory.resolveConfiguredFile.
         Path target = resolveSeedTargetStore(aArgs);
@@ -1708,8 +1774,9 @@ public final class CdiscValidate
 
     /**
      * The store file a seed run writes: {@code -ca} wins, else the engine's configured store
-     * (environment variable before system property), else the application default — which, being a
-     * target to CREATE, is used whether or not it exists yet.
+     * (environment variable before system property), else the application default (the store's
+     * default tier) — which, being a target to CREATE, is used whether or not it exists yet. With
+     * none of the three there is nothing to seed: a usage error naming them.
      */
     private static Path resolveSeedTargetStore(Args aArgs)
     {
@@ -1722,7 +1789,11 @@ public final class CdiscValidate
         {
             return configured.toAbsolutePath();
         }
-        return MetadataCacheLocator.defaultStore().toAbsolutePath();
+        return MetadataCacheLocator.configuredDefaultStore().map(Path::toAbsolutePath)
+                .orElseThrow(() -> new UsageException("No metadata store to seed: pass -ca, or set "
+                        + MetadataCacheLocator.ENV_METADATA_STORE + ", "
+                        + MetadataCacheLocator.SP_METADATA_STORE + " or "
+                        + MetadataCacheLocator.SP_METADATA_STORE_DEFAULT + "."));
     }
 
     /**
