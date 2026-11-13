@@ -323,10 +323,23 @@ public final class CdiscValidate
     private static final String STAGING_TAIL = "\\.(\\d+)\\.staging(?:\\d+\\.seeding|\\.lock)?";
 
     /**
-     * How old a staging file must be before a later run may sweep it, its lock aside (RV-SEEDFIX
-     * M1, belt and braces): no seed runs this long.
+     * How old a staging set's LOCK file must be before a later run may sweep the set, its lock free
+     * (RV-SEEDFOLD-confirm L-a, L-d). Judged by the lock file, which each run creates fresh and
+     * never copies: on Windows the baseline copy keeps the store's own mtime (CopyFileEx), so the
+     * staging file can look as old as the store while its run is live. A free lock proves the run
+     * dead where the file system shares its locks; the hour is the margin for one that does not
+     * (host-local locks: NFS {@code local_lock}, an SMB share with locking off), where a free lock
+     * proves nothing about another host. ⚠ The trade-off: on such a share a run on another host
+     * that takes longer than an hour can lose its staging files to a sweep (a seed takes minutes).
      */
-    private static final java.time.Duration STAGING_STALE_AFTER = java.time.Duration.ofHours(24);
+    private static final java.time.Duration LOCKED_STALE_AFTER = java.time.Duration.ofHours(1);
+
+    /**
+     * How old every file of a staging set WITHOUT a lock file must be before a later run may sweep
+     * it (RV-SEEDFIX M1): a run between creating its staging file and its lock (the staging file is
+     * fresh then), or a leftover whose lock is gone. No seed runs this long.
+     */
+    private static final java.time.Duration UNLOCKED_STALE_AFTER = java.time.Duration.ofHours(24);
 
     /** The xlsx writer's declared per-sheet row cap; the option {@code -mr} feeds. */
     private static final String MAX_ROWS_PER_SHEET = "maxRowsPerSheet";
@@ -1733,17 +1746,18 @@ public final class CdiscValidate
      * another errata register cannot carry its products, so a source that offers only some of them
      * (a partial pickle folder, a CDISC Library fetch that failed) published a store without the
      * rest, and one that offers none a CT-only store, with exit 0. The seed is refused, naming the
-     * real target and the products it would drop; the store keeps its bytes. A store of another
-     * format, whose products this build cannot list, is replaced only by a seed holding products
-     * (RV-SEEDFIX L1). A seed onto a fresh home (no store yet) has nothing to lose: published,
-     * partial or not, with its warnings and exit code.</li>
+     * real target and the products it would drop; the store keeps its bytes. A store written by a
+     * NEWER build, whose products this build cannot list, is replaced only by a seed holding
+     * products (RV-SEEDFIX L1); an OLDER one holds nothing this build can serve and is re-seeded
+     * like a fresh home (RV-SEEDFOLD-confirm MED-A). A seed onto a fresh home (no store yet) has
+     * nothing to lose: published, partial or not, with its warnings and exit code.</li>
      * </ul>
-     * A real run sweeps the staging files an interrupted run left (only those whose lock is free
-     * and which are a day old: never a live run's, RV-SEEDFIX M1), stages beside the target under a
-     * lock it holds for the whole run (so the publishing move is atomic, as the seeder's own),
-     * moves the staging file onto the target only when the seed yielded metadata and keeps the
-     * products, and removes every directory level it created for nothing. Its report names the real
-     * target.
+     * A real run sweeps the staging files an interrupted run left (only those whose lock is free:
+     * never a live run's, RV-SEEDFIX M1; {@link #sweepStaleStaging}), stages beside the target
+     * under a lock it holds for the whole run (so the publishing move is atomic, as the seeder's
+     * own), moves the staging file onto the target only when the seed yielded metadata and keeps
+     * the products, and removes every directory level it created for nothing. Its report names the
+     * real target.
      */
     private static StoreSeedReport runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
             boolean aDryRun)
@@ -1858,17 +1872,21 @@ public final class CdiscValidate
      * aside (they complete a store, they are not one).
      *
      * @param keys
-     *            the held product keys, sorted; empty for a store of another format
-     * @param otherFormat
-     *            the store's format version when it is not this build's ({@code 0}: this build's,
-     *            or no store): its products cannot be listed, so it counts as holding some
-     *            (RV-SEEDFIX L1)
+     *            the held product keys, sorted; empty for a store written by a newer build
+     * @param newerFormat
+     *            the store's format version when a NEWER build wrote it: its products cannot be
+     *            listed, so it counts as holding some (RV-SEEDFIX L1); empty for this build's
+     *            format, an older one, or no store (RV-SEEDFOLD-confirm L-f: an explicit signal,
+     *            never a sentinel version)
      */
-    record HeldProducts(Set<String> keys, int otherFormat)
+    record HeldProducts(Set<String> keys, java.util.OptionalInt newerFormat)
     {
 
-        /** No store, or one that does not open (unreadable): nothing this build could serve. */
-        static final HeldProducts NONE = new HeldProducts(Set.of(), 0);
+        /**
+         * No store, an OLDER build's store, or one that does not open (unreadable): nothing this
+         * build could serve.
+         */
+        static final HeldProducts NONE = new HeldProducts(Set.of(), java.util.OptionalInt.empty());
 
         HeldProducts
         {
@@ -1877,19 +1895,23 @@ public final class CdiscValidate
     }
 
     /**
-     * The products the existing store holds ({@link HeldProducts}). A store of another format
-     * (newer or older) holds products this build cannot list; a store that does not open otherwise
-     * (unreadable, not a store) counts as holding none: this build cannot serve them.
+     * The products the existing store holds ({@link HeldProducts}). A store written by a NEWER
+     * build holds products this build cannot list (RV-SEEDFIX L1); an OLDER build's store holds
+     * nothing this build can serve (the engine refuses it and a seed re-acquires it in full: the
+     * "re-seeded once" contract, RV-SEEDFOLD-confirm MED-A), nor does a store that does not open
+     * otherwise (unreadable, not a store).
      */
     private static HeldProducts heldProducts(Path aStore)
     {
         try
         {
-            return new HeldProducts(productKeys(aStore), 0);
+            return new HeldProducts(productKeys(aStore), java.util.OptionalInt.empty());
         }
         catch (StoreFormatException e)
         {
-            return new HeldProducts(Set.of(), e.foundVersion());
+            return e.writtenByNewerBuild()
+                    ? new HeldProducts(Set.of(), java.util.OptionalInt.of(e.foundVersion()))
+                    : HeldProducts.NONE;
         }
         catch (IOException | RuntimeException e)
         {
@@ -1919,9 +1941,9 @@ public final class CdiscValidate
     /**
      * Why a seed must not replace the existing store, or {@code null} when it may: it would drop a
      * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED H1: every one;
-     * RV-SEEDFIX M2: any one), or it holds no product while the store is of another format whose
-     * products this build cannot list (RV-SEEDFIX L1, also under {@code --seed-overwrite}'s
-     * deliberate replacement). No existing store: nothing to lose.
+     * RV-SEEDFIX M2: any one), or it holds no product while the store was written by a NEWER build,
+     * whose products this build cannot list (RV-SEEDFIX L1, also under {@code --seed-overwrite}'s
+     * deliberate replacement). No existing store, or an older build's: nothing to lose.
      *
      * @param aReport
      *            the staged seed's report
@@ -1942,13 +1964,13 @@ public final class CdiscValidate
         String remedy = " Seed from a source that offers them (a complete pickle folder or"
                 + " archive, or the CDISC Library once every fetch succeeds), or delete the store"
                 + " first to drop them deliberately.";
-        if (aBaseline.otherFormat() != 0)
+        if (aBaseline.newerFormat().isPresent())
         {
             return staged > 0 ? null
-                    : aTarget + " is a format " + aBaseline.otherFormat() + " store, whose products"
-                            + " this build cannot list, and the seed holds no product: publishing"
-                            + " it would replace them with none, so the store is unchanged."
-                            + remedy;
+                    : aTarget + " is a format " + aBaseline.newerFormat().getAsInt() + " store,"
+                            + " whose products this build cannot list, and the seed holds no"
+                            + " product: publishing it would replace them with none, so the store"
+                            + " is unchanged." + remedy;
         }
         if (aBaseline.keys().isEmpty())
         {
@@ -1976,10 +1998,10 @@ public final class CdiscValidate
     /**
      * Removes the staging files an earlier run left beside {@code aTarget} — interrupted (Ctrl-C,
      * kill), so its {@code finally} never ran. Only this surface's names for this target's store
-     * match ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), and a
-     * match is removed only when it is a day old and its lock is free (RV-SEEDFIX M1): a live run
-     * holds its lock, and a concurrent run (a second CLI, a REST start on the same store) must
-     * never lose its baseline. A file that cannot be removed is logged and left.
+     * match ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), judged
+     * as a SET per staging number ({@link #staleSet}): a live run holds its lock, and a concurrent
+     * run (a second CLI, a REST start on the same store) must never lose its baseline (RV-SEEDFIX
+     * M1). The lock file goes last. A file that cannot be removed is logged and left.
      */
     private static void sweepStaleStaging(Path aTarget)
     {
@@ -1990,8 +2012,6 @@ public final class CdiscValidate
         }
         String name = aTarget.getFileName().toString();
         Pattern ours = Pattern.compile(Pattern.quote(name) + STAGING_TAIL);
-        java.nio.file.attribute.FileTime staleBefore = java.nio.file.attribute.FileTime
-                .from(java.time.Instant.now().minus(STAGING_STALE_AFTER));
         List<Path> siblings;
         try (var listing = Files.list(dir))
         {
@@ -2003,24 +2023,52 @@ public final class CdiscValidate
                     aTarget, e.getMessage());
             return;
         }
+        Map<String, List<Path>> sets = new java.util.TreeMap<>();
         for (Path sibling : siblings)
         {
             Matcher match = ours.matcher(sibling.getFileName().toString());
-            if (match.matches() && olderThan(sibling, staleBefore) && !StagingLock.isHeld(dir
-                    .resolve(name + "." + match.group(1) + STAGING_SUFFIX + STAGING_LOCK_SUFFIX)))
+            if (match.matches())
             {
-                deleteQuietly(sibling);
+                sets.computeIfAbsent(match.group(1), _ -> new ArrayList<>()).add(sibling);
             }
         }
+        java.time.Instant now = java.time.Instant.now();
+        sets.forEach((number, files) ->
+        {
+            Path lock = dir.resolve(name + "." + number + STAGING_SUFFIX + STAGING_LOCK_SUFFIX);
+            if (staleSet(lock, files, now))
+            {
+                files.stream().filter(file -> !file.equals(lock))
+                        .forEach(CdiscValidate::deleteQuietly);
+                deleteQuietly(lock);
+            }
+        });
+    }
+
+
+    /**
+     * Whether a staging set may be swept. With a lock file: when the lock is free and the LOCK file
+     * is {@link #LOCKED_STALE_AFTER an hour} old, however young or old the staging file
+     * (RV-SEEDFOLD-confirm L-a, L-d). Without one: when every file of the set is
+     * {@link #UNLOCKED_STALE_AFTER a day} old. A file whose age cannot be read is young.
+     */
+    private static boolean staleSet(Path aLock, List<Path> aFiles, java.time.Instant aNow)
+    {
+        if (Files.exists(aLock, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        {
+            return olderThan(aLock, aNow.minus(LOCKED_STALE_AFTER)) && !StagingLock.isHeld(aLock);
+        }
+        java.time.Instant before = aNow.minus(UNLOCKED_STALE_AFTER);
+        return aFiles.stream().allMatch(file -> olderThan(file, before));
     }
 
 
     /** Whether {@code aFile} was last modified before {@code aTime}; unknown: not. */
-    private static boolean olderThan(Path aFile, java.nio.file.attribute.FileTime aTime)
+    private static boolean olderThan(Path aFile, java.time.Instant aTime)
     {
         try
         {
-            return Files.getLastModifiedTime(aFile).compareTo(aTime) < 0;
+            return Files.getLastModifiedTime(aFile).toInstant().isBefore(aTime);
         }
         catch (IOException | RuntimeException _)
         {
@@ -2033,11 +2081,20 @@ public final class CdiscValidate
      * concurrent run's sweep leaves its staging files alone. A file of its own, not the staging
      * file: the baseline copy and the seeder's atomic write REPLACE the staging file (a lock does
      * not follow the name), and on Windows a locked file can be neither read through another handle
-     * (the seeder's) nor moved (the publication). Where the file system has no locks the run goes
-     * on unlocked, and the sweep's age floor still keeps a live run's files.
+     * (the seeder's) nor moved (the publication). Where the lock cannot be taken (a file system
+     * without locks) the run goes on unlocked, with a warning: still correct, only unprotected
+     * against a concurrent sweep, which then judges the set by its lock file's age
+     * ({@link #LOCKED_STALE_AFTER}); a lock file that cannot be probed counts as held.
      */
     private static final class StagingLock implements AutoCloseable
     {
+
+        /**
+         * The lock files this JVM holds (RV-SEEDFOLD-confirm L-b), consulted before any probe: on
+         * POSIX, closing a probe's channel on a file releases EVERY lock this JVM holds on it, so a
+         * sweep in this JVM must never probe a lock of this JVM's own.
+         */
+        private static final Set<Path> HELD = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         private final Path staging;
 
@@ -2080,36 +2137,52 @@ public final class CdiscValidate
         }
 
 
-        /** Creates and locks {@code <aStaging>.lock}. */
+        /**
+         * Creates {@code <aStaging>.lock}, records it as held by this JVM and locks it, blocking:
+         * the file is fresh and uniquely named, so only a passing probe can hold it, and only for
+         * an instant (RV-SEEDFOLD-confirm L-e). A lock that cannot be taken is a warning, not a
+         * failure.
+         */
         private static StagingLock hold(Path aStaging) throws IOException
         {
             Path file = aStaging.resolveSibling(aStaging.getFileName() + STAGING_LOCK_SUFFIX);
             java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
                     java.nio.file.StandardOpenOption.CREATE_NEW,
                     java.nio.file.StandardOpenOption.WRITE);
+            HELD.add(key(file));
             try
             {
-                if (channel.tryLock() == null)
-                {
-                    LOGGER.log(System.Logger.Level.DEBUG, "{0} is locked elsewhere", file);
-                }
+                channel.lock();
             }
             catch (IOException | RuntimeException e)
             {
-                LOGGER.log(System.Logger.Level.DEBUG, "{0} not locked: {1}", file, e.getMessage());
+                LOGGER.log(System.Logger.Level.WARNING,
+                        "{0} could not be locked, so this run is not protected against a concurrent"
+                                + " run''s sweep: {1}",
+                        file, e.getMessage());
             }
             return new StagingLock(aStaging, file, channel);
         }
 
 
+        /** The key of {@code aLock} in {@link #HELD}. */
+        private static Path key(Path aLock)
+        {
+            return aLock.toAbsolutePath().normalize();
+        }
+
+
         /**
-         * Whether a run holds {@code aLock}: its lock cannot be taken. An absent file is not held;
-         * a file that cannot be probed counts as held (left, never swept). ⚠ Probing closes a
-         * channel on the file, which on POSIX releases this JVM's own lock on it: harmless across
-         * processes, which is what the probe is for.
+         * Whether a run holds {@code aLock}: this JVM's own ({@link #HELD}, never probed), or its
+         * lock cannot be taken. An absent file is not held; a file that cannot be probed counts as
+         * held (left, never swept).
          */
         static boolean isHeld(Path aLock)
         {
+            if (HELD.contains(key(aLock)))
+            {
+                return true;
+            }
             try (java.nio.channels.FileChannel probe = java.nio.channels.FileChannel.open(aLock,
                     java.nio.file.StandardOpenOption.WRITE);
                     java.nio.channels.FileLock taken = probe.tryLock())
@@ -2128,7 +2201,10 @@ public final class CdiscValidate
         }
 
 
-        /** Releases the lock (closing the channel), then removes the file. */
+        /**
+         * Releases the lock (closing the channel), then removes the file, then forgets it as held
+         * (last: a sweep in this JVM never probes it while it exists).
+         */
         @Override
         public void close()
         {
@@ -2142,6 +2218,7 @@ public final class CdiscValidate
                         e.getMessage());
             }
             deleteQuietly(file);
+            HELD.remove(key(file));
         }
     }
 

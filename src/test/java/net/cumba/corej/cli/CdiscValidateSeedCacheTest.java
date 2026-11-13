@@ -1109,11 +1109,14 @@ class CdiscValidateSeedCacheTest
 
 
     /**
-     * RV-CLI-SEED L2, RV-SEEDFIX M1: the staging files an interrupted run left beside the store
-     * (Ctrl-C, kill — no {@code finally} runs; a day old, their lock free) are swept by the next
-     * run. Another store's are not, also where that store's name only extends this one's
-     * ({@code metadata-cache.zip1}, in both the separator naming and the earlier one without); nor
-     * is a young file whose lock is free (the age floor).
+     * RV-CLI-SEED L2, RV-SEEDFIX M1, RV-SEEDFOLD-confirm L-a/L-d: the staging files an interrupted
+     * run left beside the store (Ctrl-C, kill — no {@code finally} runs) are swept by the next run
+     * when their lock is free and the LOCK file is an hour old, however young the staging file
+     * (L-d); a set without a lock file when it is a day old. Not a set whose lock file is young,
+     * however old its staging file (L-a: on Windows the baseline copy keeps the store's mtime), nor
+     * a lock-less set younger than a day. Another store's are not swept either, also where that
+     * store's name only extends this one's ({@code metadata-cache.zip1}, in both the separator
+     * naming and the earlier one without).
      */
     @Test
     void aStaleStagingFileIsSweptByTheNextRun(@TempDir Path root) throws Exception
@@ -1123,11 +1126,21 @@ class CdiscValidateSeedCacheTest
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"), "interrupted"));
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        // L-d: the lock file an hour old and free, the staging file young: a dead run's
+        Files.writeString(dir.resolve("metadata-cache.zip.5.staging"), "young, its run dead");
+        agedBy(Files.writeString(dir.resolve("metadata-cache.zip.5.staging.lock"), ""), 2);
+        // no lock file, a day old: a leftover of its own
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.6.staging"), "lock-less"));
         List<Path> kept = List.of(
                 aged(Files.writeString(dir.resolve("other.zip1.staging"), "not ours")),
                 aged(Files.writeString(dir.resolve("metadata-cache.zip1.8123.staging"), "zip1's")),
                 aged(Files.writeString(dir.resolve("metadata-cache.zip18123.staging"), "zip1's")),
-                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"));
+                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"),
+                agedBy(Files.writeString(dir.resolve("metadata-cache.zip.7.staging"), "lock-less"),
+                        2),
+                // L-a: a staging file as old as the store it copies, its lock file fresh
+                aged(Files.writeString(dir.resolve("metadata-cache.zip.4711.staging"), "a copy")),
+                Files.writeString(dir.resolve("metadata-cache.zip.4711.staging.lock"), ""));
 
         Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
                 store.toString());
@@ -1177,11 +1190,45 @@ class CdiscValidateSeedCacheTest
     }
 
 
-    /** Backdates {@code aFile} two days: older than the sweep's age floor. */
+    /**
+     * RV-SEEDFOLD-confirm L-c: a live run's staging files survive another run's sweep when its lock
+     * is held by ANOTHER PROCESS — the case the lock exists for, which a lock held by this JVM
+     * never reaches (the probe's {@code tryLock} answers {@code null} instead of throwing).
+     */
+    @Test
+    void aStagingSetLockedByAnotherProcessSurvivesTheSweep(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(store.getParent());
+        Path staging = aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"),
+                "another process's baseline"));
+        Path lockFile = aged(
+                Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        try (ChildJvmLock held = ChildJvmLock.hold(lockFile))
+        {
+            Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                    store.toString());
+
+            assertEquals(0, run.exitCode(), run.err());
+            assertTrue(held.isAlive(), "the child held the lock through the sweep");
+            assertEquals("another process's baseline", Files.readString(staging), run.err());
+            assertTrue(Files.exists(lockFile), run.err());
+        }
+    }
+
+
+    /** Backdates {@code aFile} two days: older than the sweep's age floors. */
     private static Path aged(Path aFile) throws IOException
     {
+        return agedBy(aFile, 48);
+    }
+
+
+    /** Backdates {@code aFile} by {@code aHours} hours. */
+    private static Path agedBy(Path aFile, int aHours) throws IOException
+    {
         Files.setLastModifiedTime(aFile, java.nio.file.attribute.FileTime
-                .from(java.time.Instant.now().minus(java.time.Duration.ofDays(2))));
+                .from(java.time.Instant.now().minus(java.time.Duration.ofHours(aHours))));
         return aFile;
     }
 
@@ -1247,14 +1294,15 @@ class CdiscValidateSeedCacheTest
 
 
     /**
-     * RV-SEEDFIX L1: a store of another format holds products this build cannot list; a seed that
-     * holds none must not replace it — neither a NEWER store under {@code --seed-overwrite}'s
-     * deliberate downgrade, nor an OLDER one the engine re-acquires in full. With products the
-     * downgrade stays the explicit path
+     * RV-SEEDFIX L1, narrowed by RV-SEEDFOLD-confirm MED-A (coordinator ruling, review option (a)):
+     * a store written by a NEWER build holds products this build cannot list, so a seed that holds
+     * none must not replace it under {@code --seed-overwrite}'s deliberate downgrade. An OLDER
+     * store holds nothing this build can serve: a CT-only source re-seeds it, as before L1 (the NS5
+     * "re-seeded once" contract). With products the downgrade stays the explicit path
      * ({@link #reseedingAnOldStoreExitsZeroAndANewerStoreIsRefusedUntilOverwrite}).
      */
     @Test
-    void aStoreOfAnotherFormatIsNotReplacedByASeedWithoutProducts(@TempDir Path root)
+    void aNewerStoreIsNotReplacedByASeedWithoutProductsAnOlderOneIs(@TempDir Path root)
         throws Exception
     {
         Path store = root.resolve("store").resolve("metadata-cache.zip");
@@ -1281,11 +1329,15 @@ class CdiscValidateSeedCacheTest
         assertOnlyTheStore(store);
 
         relabelFormatVersion(store, 1);
-        byte[] older = Files.readAllBytes(store);
         Run upgrade = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString());
-        assertEquals(1, upgrade.exitCode(), upgrade.err());
-        assertTrue(upgrade.err().contains(store + " is a format 1 store"), upgrade.err());
-        assertTrue(java.util.Arrays.equals(older, Files.readAllBytes(store)), upgrade.err());
+        assertEquals(0, upgrade.exitCode(), upgrade.err());
+        assertFalse(upgrade.err().contains("Error:"), upgrade.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertEquals(current, s.manifest().formatVersion(),
+                    "re-seeded: the store opens at this build's format again");
+            assertEquals(List.of("sdtmct-2024-12-20"), s.publishedCtPackages(), upgrade.err());
+        }
         assertOnlyTheStore(store);
     }
 
