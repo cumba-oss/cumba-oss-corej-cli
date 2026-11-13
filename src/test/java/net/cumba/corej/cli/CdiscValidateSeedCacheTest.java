@@ -1262,8 +1262,10 @@ class CdiscValidateSeedCacheTest
         assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
                 + " holds 2 products and the seed would drop 1 of them, [standards/sdtmig/3-3]"),
                 run.err());
-        assertTrue(run.err().contains("delete the store first to drop them deliberately"),
+        assertTrue(run.err().contains("so the store is unchanged. Pass --seed-force to publish it"
+                + " anyway (the products are dropped), or seed from a source that offers them"),
                 run.err());
+        assertFalse(run.err().contains("delete the store first"), run.err());
         assertFalse(run.err().contains(".staging"), run.err());
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)), run.err());
         assertOnlyTheStore(store);
@@ -1272,6 +1274,7 @@ class CdiscValidateSeedCacheTest
                 "--seed-dry-run");
         assertEquals(1, dryRun.exitCode(), dryRun.err());
         assertTrue(dryRun.err().contains("the seed would drop 1 of them"), dryRun.err());
+        assertTrue(dryRun.err().contains("Pass --seed-force"), dryRun.err());
 
         // This build's register: the products are carried, but --seed-overwrite ignores them.
         Files.write(store, seeded);
@@ -1360,6 +1363,306 @@ class CdiscValidateSeedCacheTest
         assertTrue(Files.isDirectory(existing), "a directory that existed before stays");
     }
 
+
+    /**
+     * SL-C12 / SL-C6: {@code --seed-force} publishes a seed that drops products the store holds.
+     * Each dropped product gets a {@code dropped:} line, never a warning, so the loss itself exits
+     * 0; a dry run with it lists the same lines and touches nothing; and it also covers the loss
+     * {@code --seed-overwrite} causes by ignoring the store's own products.
+     */
+    @Test
+    void forcePublishesASeedThatDropsSomeProductsAndListsThem(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path both = Files.createDirectories(root.resolve("both"));
+        writeStandards(both, List.of("sdtmig/3-3", "sdtmig/3-4"));
+        writeCtPackage(both, "sdtmct-2024-09-27");
+        assertEquals(0, invoke("--seed-cache-from-dir", both.toString(), "-ca", store.toString())
+                .exitCode());
+        byte[] seeded = Files.readAllBytes(store);
+        relabelErrataRegister(store, OTHER_ERRATA);
+        byte[] before = Files.readAllBytes(store);
+        String partial = pickleDir(root).toString();
+
+        Run dryRun = invoke("--seed-cache-from-dir", partial, "-ca", store.toString(),
+                "--seed-dry-run", "--seed-force");
+        assertEquals(0, dryRun.exitCode(), dryRun.err());
+        assertTrue(dryRun.err().contains("\n  dropped: standards/sdtmig/3-3"), dryRun.err());
+        assertFalse(dryRun.err().contains("Error:"), dryRun.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)), dryRun.err());
+
+        Run run = invoke("--seed-cache-from-dir", partial, "-ca", store.toString(), "--seed-force");
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertFalse(run.err().contains("Error:"), run.err());
+        assertTrue(run.err().contains("\n  dropped: standards/sdtmig/3-3"), run.err());
+        assertFalse(run.err().contains("dropped: standards/sdtmig/3-4"), run.err());
+        assertFalse(run.err().contains("warning: dropped"), run.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertTrue(s.product("standards/sdtmig/3-4").isPresent(), run.err());
+            assertFalse(s.product("standards/sdtmig/3-3").isPresent(), run.err());
+        }
+        assertOnlyTheStore(store);
+
+        // --seed-overwrite ignores the store's own products: the same loss, the same override.
+        Files.write(store, seeded);
+        Run overwrite = invoke("--seed-cache-from-dir", partial, "-ca", store.toString(),
+                "--seed-overwrite", "--seed-force");
+        assertEquals(0, overwrite.exitCode(), overwrite.err());
+        assertTrue(overwrite.err().contains("\n  dropped: standards/sdtmig/3-3"), overwrite.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertFalse(s.product("standards/sdtmig/3-3").isPresent(), overwrite.err());
+        }
+        assertOnlyTheStore(store);
+    }
+
+
+    /**
+     * SL-C12: a seed holding no product over a store holding some is published under
+     * {@code --seed-force}, every held product listed; a NEWER build's store under
+     * {@code --seed-overwrite --seed-force} too, its products named as unlistable.
+     */
+    @Test
+    void forcePublishesAProductLessSeedAndANewerStoresReplacement(@TempDir Path root)
+        throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        int current;
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            current = s.manifest().formatVersion();
+        }
+        relabelErrataRegister(store, OTHER_ERRATA);
+        Path ctOnly = Files.createDirectories(root.resolve("ct-only"));
+        writeCtPackage(ctOnly, "sdtmct-2024-12-20");
+
+        Run none = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString(),
+                "--seed-force");
+        assertEquals(0, none.exitCode(), none.err());
+        assertTrue(none.err().contains("\n  dropped: standards/sdtmig/3-4"), none.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertFalse(s.product("standards/sdtmig/3-4").isPresent(), none.err());
+        }
+
+        assertEquals(0, invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--seed-overwrite").exitCode());
+        relabelFormatVersion(store, current + 1);
+        Run newer = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString(),
+                "--seed-overwrite", "--seed-force");
+        assertEquals(0, newer.exitCode(), newer.err());
+        assertTrue(
+                newer.err()
+                        .contains("\n  dropped: the products of the format " + (current + 1)
+                                + " store at " + store + ", which this build cannot list"),
+                newer.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertEquals(current, s.manifest().formatVersion(), newer.err());
+        }
+        assertOnlyTheStore(store);
+    }
+
+
+    /**
+     * SL-C12: {@code --seed-force} overrides product loss only. A seed that yields nothing stays
+     * refused, and the engine's own refusal of a NEWER build's store still names
+     * {@code --seed-overwrite}, the store keeping its bytes in both cases.
+     */
+    @Test
+    void forceOverridesNeitherAnEmptySeedNorTheNewerStoreRefusal(@TempDir Path root)
+        throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        byte[] seeded = Files.readAllBytes(store);
+        Path empty = Files.createDirectories(root.resolve("no-pickles"));
+
+        Run nothing = invoke("--seed-cache-from-dir", empty.toString(), "-ca", store.toString(),
+                "--seed-overwrite", "--seed-force");
+        assertEquals(1, nothing.exitCode(), nothing.err());
+        assertTrue(nothing.err().contains("Error: the seed source yielded no metadata"),
+                nothing.err());
+        assertTrue(java.util.Arrays.equals(seeded, Files.readAllBytes(store)), nothing.err());
+        assertOnlyTheStore(store);
+
+        int current;
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            current = s.manifest().formatVersion();
+        }
+        relabelFormatVersion(store, current + 1);
+        byte[] newer = Files.readAllBytes(store);
+        Run refused = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString(), "--seed-force");
+        assertEquals(1, refused.exitCode(), refused.err());
+        assertTrue(refused.err().contains("newer build"), refused.err());
+        assertTrue(
+                refused.err().contains(
+                        "Pass --seed-overwrite to replace it deliberately, or upgrade this tool."),
+                refused.err());
+        assertTrue(java.util.Arrays.equals(newer, Files.readAllBytes(store)), refused.err());
+        assertOnlyTheStore(store);
+    }
+
+
+    /** Outside a seed run {@code --seed-force} forces nothing, and the ignore note says so. */
+    @Test
+    void seedForceOnAValidateRunJoinsTheIgnoreNote()
+    {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        CdiscValidate.Args.parse(new String[]
+        {
+                "-d", "/tmp", "--seed-force"
+        }, new PrintStream(err, true, StandardCharsets.UTF_8));
+
+        assertTrue(
+                err.toString(StandardCharsets.UTF_8)
+                        .contains("Note: ignoring unsupported options: --seed-force"),
+                err.toString(StandardCharsets.UTF_8));
+    }
+
+
+    /**
+     * SL-C14: a store another program publishes while the seed runs is never overwritten — with or
+     * without a loss, with or without {@code --seed-force}. The seed exits 1 with one message, the
+     * other writer's bytes stay, and no staging file is left.
+     */
+    @Test
+    void aStoreReplacedDuringTheSeedIsNeverOverwritten(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path full = pickleDir(root);
+        assertEquals(0, invoke("--seed-cache-from-dir", full.toString(), "-ca", store.toString())
+                .exitCode());
+        byte[] other = Files.readAllBytes(store);
+        other = java.util.Arrays.copyOf(other, other.length + 1);
+        String refusal = "Error: metadata store seeding failed: the store at " + store
+                + " changed during the seed; nothing was published. Seed again.";
+
+        // No loss, no force.
+        Run plain = invoke(new TamperingArchives(full, store, other), "--seed-cache", "-ca",
+                store.toString());
+        assertEquals(1, plain.exitCode(), plain.err());
+        assertEquals(1, occurrences(plain.err(), refusal), plain.err());
+        assertTrue(java.util.Arrays.equals(other, Files.readAllBytes(store)), plain.err());
+        assertOnlyTheStore(store);
+
+        // A loss under --seed-force: the force does not override it.
+        Files.delete(store);
+        Path both = Files.createDirectories(root.resolve("both"));
+        writeStandards(both, List.of("sdtmig/3-3", "sdtmig/3-4"));
+        writeCtPackage(both, "sdtmct-2024-09-27");
+        assertEquals(0, invoke("--seed-cache-from-dir", both.toString(), "-ca", store.toString())
+                .exitCode());
+        relabelErrataRegister(store, OTHER_ERRATA);
+        byte[] lossy = Files.readAllBytes(store);
+        byte[] otherLossy = java.util.Arrays.copyOf(lossy, lossy.length + 1);
+        Run forced = invoke(new TamperingArchives(full, store, otherLossy), "--seed-cache", "-ca",
+                store.toString(), "--seed-force");
+        assertEquals(1, forced.exitCode(), forced.err());
+        assertEquals(1, occurrences(forced.err(), refusal), forced.err());
+        assertFalse(forced.err().contains("dropped:"), forced.err());
+        assertTrue(java.util.Arrays.equals(otherLossy, Files.readAllBytes(store)), forced.err());
+        assertOnlyTheStore(store);
+
+        // Deleted during the seed: the same refusal, no raw NoSuchFileException (forced, so the
+        // loss against the two-product store does not refuse first).
+        Run deleted = invoke(new TamperingArchives(full, store, null), "--seed-cache", "-ca",
+                store.toString(), "--seed-force");
+        assertEquals(1, deleted.exitCode(), deleted.err());
+        assertEquals(1, occurrences(deleted.err(), refusal), deleted.err());
+        assertFalse(deleted.err().contains("NoSuchFile"), deleted.err());
+        assertFalse(Files.exists(store), deleted.err());
+
+        // Absent at the start and published during the seed.
+        Run created = invoke(new TamperingArchives(full, store, other), "--seed-cache", "-ca",
+                store.toString());
+        assertEquals(1, created.exitCode(), created.err());
+        assertEquals(1, occurrences(created.err(), refusal), created.err());
+        assertTrue(java.util.Arrays.equals(other, Files.readAllBytes(store)), created.err());
+        assertOnlyTheStore(store);
+    }
+
+
+    private static int occurrences(String aText, String aPart)
+    {
+        int count = 0;
+        for (int at = aText.indexOf(aPart); at >= 0; at = aText.indexOf(aPart, at + 1))
+        {
+            count++;
+        }
+        return count;
+    }
+
+    /**
+     * An archive seam whose source, when the seeder resolves it (after the baseline copy), plays
+     * another program publishing the store: it writes {@code replacement} over the target, or
+     * deletes it when {@code null}.
+     */
+    private static final class TamperingArchives implements CdiscValidate.PickleArchives
+    {
+
+        private final Path dir;
+
+        private final Path target;
+
+        private final byte @org.jspecify.annotations.Nullable [] replacement;
+
+        TamperingArchives(Path aDir, Path aTarget,
+                byte @org.jspecify.annotations.Nullable [] aReplacement)
+        {
+            dir = aDir;
+            target = aTarget;
+            replacement = aReplacement;
+        }
+
+
+        @Override
+        public net.cumba.cdisc.metadata.store.pickle.PickleSource forRepo(String aRepo,
+                @org.jspecify.annotations.Nullable String aRef, String aRepoPath,
+                @org.jspecify.annotations.Nullable String aArchiveUrlTemplate,
+                @org.jspecify.annotations.Nullable Path aWorkDir)
+        {
+            return new net.cumba.cdisc.metadata.store.pickle.PickleSource()
+            {
+
+                private boolean tampered;
+
+                @Override
+                public Path resolve() throws IOException
+                {
+                    if (!tampered)
+                    {
+                        tampered = true;
+                        if (replacement == null)
+                        {
+                            Files.delete(target);
+                        }
+                        else
+                        {
+                            Files.write(target, replacement);
+                        }
+                    }
+                    return dir;
+                }
+
+
+                @Override
+                public void close()
+                {
+                    // Nothing to release: the directory is the test's.
+                }
+            };
+        }
+    }
 
     private static void assertOnlyTheStore(Path aStore) throws IOException
     {

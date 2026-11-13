@@ -485,6 +485,16 @@ SKIPs — loudly, by name. Three seeding modes build it, each running standalone
 `--seed-overwrite` re-acquires everything instead of carrying forward what the store already
 holds; `--seed-dry-run` reports what a run would change without touching it.
 
+A seed that would drop products the store holds — products the source does not offer and the
+store's own cannot carry (corrected under another errata register, ignored by `--seed-overwrite`,
+or their fetch failed) — is refused with exit code 1, naming them and `--seed-force`, and the store
+keeps its bytes. With `--seed-force` it is published: a `dropped: <key>` line names each product
+the new store no longer holds, and the loss itself leaves the exit code at 0. `--seed-dry-run`
+refuses or lists the same way and touches nothing. A seed that yields no metadata is never
+published, `--seed-force` or not, and the force does not override the refusal of a newer build's
+store (that stays `--seed-overwrite`). A store another program published while the seed ran (the
+data browser, a second CLI run) is never overwritten: the seed exits 1 saying so; seed again.
+
 ⚠ **Store format 5 (2026-10-03).** Format 5 adds the errata register (corrections of CDISC Library
 content, each citing its printed source) and text normalisation; format 4 (2026-09-28) added the
 CDASH fields' codelist C-codes. A store seeded before it (format 4, 3, or 2 from a release

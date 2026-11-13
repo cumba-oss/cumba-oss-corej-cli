@@ -458,6 +458,16 @@ class CdiscValidateArgsParseTest
     }
 
 
+    /** SL-C12: {@code --seed-force} is a plain switch, off unless given. */
+    @Test
+    void parse_seedForce_defaultsOffAndParses() throws Exception
+    {
+        assertFalse(booleanField(parse("--seed-cache"), "seedForce"),
+                "absent --seed-force leaves the flag off");
+        assertTrue(booleanField(parse("--seed-cache", "--seed-force"), "seedForce"));
+    }
+
+
     /**
      * F-cli-03. Tightening {@code --max-errors-per-rule} from {@code find()} to {@code matches()}
      * must not lose the documented Python-CLI tuple form, which is the reason the regex was ever a

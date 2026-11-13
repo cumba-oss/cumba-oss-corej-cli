@@ -13,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
@@ -1599,8 +1602,12 @@ public final class CdiscValidate
      * @param aErr
      *            the error stream for usage and failure messages.
      * @return the process exit code: 0 on success, 2 on a usage error, 1 when the seeder throws,
-     *         when the seed report carries warnings, or when the source yielded no metadata at all
-     *         — a seeding step that produced nothing is not a successful one.
+     *         when the seed report carries warnings, when the source yielded no metadata at all — a
+     *         seeding step that produced nothing is not a successful one —, when the seed would
+     *         drop products the store holds and {@code --seed-force} is not given, or when another
+     *         program replaced the store during the seed. A loss {@code --seed-force} publishes
+     *         leaves the exit code alone: it was asked for, and its {@code dropped:} lines are not
+     *         warnings.
      */
     private int seedCache(Args aArgs, PrintStream aErr)
     {
@@ -1628,7 +1635,7 @@ public final class CdiscValidate
 
         try
         {
-            StoreSeedReport report;
+            StagedSeed staged;
             if (aArgs.seedCacheFromApi)
             {
                 CdiscLibraryAccess access = CdiscLibraryAccess.openIfConfigured().orElse(null);
@@ -1639,16 +1646,18 @@ public final class CdiscValidate
                             + "from the pickle archive without a key.");
                     return 2;
                 }
-                report = runSeeder(new WebApiStoreSeeder(access)::seed, options, aArgs.seedDryRun);
+                staged = runSeeder(new WebApiStoreSeeder(access)::seed, options, aArgs.seedDryRun,
+                        aArgs.seedForce);
             }
             else
             {
                 try (PickleSource source = buildPickleSource(aArgs))
                 {
-                    report = runSeeder(new PickleStoreSeeder(source)::seed, options,
-                            aArgs.seedDryRun);
+                    staged = runSeeder(new PickleStoreSeeder(source)::seed, options,
+                            aArgs.seedDryRun, aArgs.seedForce);
                 }
             }
+            StoreSeedReport report = staged.report();
 
             boolean nothingSeeded = yieldedNothing(report);
             String verb = aArgs.seedDryRun ? "seeding (dry run)"
@@ -1662,6 +1671,13 @@ public final class CdiscValidate
             for (String missed : report.ctPackagesMissed())
             {
                 aErr.println("  missing: " + missed);
+            }
+            // SL-C6: the products a --seed-force run publishes the store without. Never warnings
+            // (a loss the operator asked for leaves the exit code alone).
+            for (String line : staged.droppedLines(target))
+            {
+                LOGGER.log(System.Logger.Level.INFO, "  {0}", line);
+                aErr.println("  " + line);
             }
             for (String warning : report.warnings())
             {
@@ -1745,22 +1761,32 @@ public final class CdiscValidate
      * is neither seeded nor carried (RV-CLI-SEED H1, RV-SEEDFIX M2). A store corrected under
      * another errata register cannot carry its products, so a source that offers only some of them
      * (a partial pickle folder, a CDISC Library fetch that failed) published a store without the
-     * rest, and one that offers none a CT-only store, with exit 0. The seed is refused, naming the
-     * real target and the products it would drop; the store keeps its bytes. A store written by a
-     * NEWER build, whose products this build cannot list, is replaced only by a seed holding
-     * products (RV-SEEDFIX L1); an OLDER one holds nothing this build can serve and is re-seeded
-     * like a fresh home (RV-SEEDFOLD-confirm MED-A). A seed onto a fresh home (no store yet) has
-     * nothing to lose: published, partial or not, with its warnings and exit code.</li>
+     * rest, and one that offers none a CT-only store, with exit 0. Without {@code --seed-force} the
+     * seed is refused, naming the real target, the products it would drop and {@code --seed-force};
+     * the store keeps its bytes. With it the seed is published and the returned {@link StagedSeed}
+     * lists the dropped products (SL-C12: the force overrides product loss only, never "yielded
+     * nothing" nor the engine's own newer-format refusal). A store written by a NEWER build, whose
+     * products this build cannot list, is replaced only by a seed holding products (RV-SEEDFIX L1)
+     * or under {@code --seed-force}; an OLDER one holds nothing this build can serve and is
+     * re-seeded like a fresh home (RV-SEEDFOLD-confirm MED-A). A seed onto a fresh home (no store
+     * yet) has nothing to lose: published, partial or not, with its warnings and exit code.</li>
      * </ul>
-     * A real run sweeps the staging files an interrupted run left (only those whose lock is free:
-     * never a live run's, RV-SEEDFIX M1; {@link #sweepStaleStaging}), stages beside the target
-     * under a lock it holds for the whole run (so the publishing move is atomic, as the seeder's
-     * own), moves the staging file onto the target only when the seed yielded metadata and keeps
-     * the products, and removes every directory level it created for nothing. Its report names the
-     * real target.
+     * A real run also never publishes over a store another program published while it ran (SL-C14:
+     * the data browser's store is this surface's default target, and its seeds take minutes): the
+     * target's state is read before the baseline copy and compared before the move, and a change is
+     * refused, {@code --seed-force} or not ({@link TargetState}). A real run sweeps the staging
+     * files an interrupted run left (only those whose lock is free: never a live run's, RV-SEEDFIX
+     * M1; {@link #sweepStaleStaging}), stages beside the target under a lock it holds for the whole
+     * run (so the publishing move is atomic, as the seeder's own), moves the staging file onto the
+     * target only when the seed yielded metadata and keeps the products (or {@code --seed-force}
+     * accepts their loss), and removes every directory level it created for nothing. Its report
+     * names the real target.
+     *
+     * @return the report and, under {@code --seed-force}, the products the published store no
+     *         longer holds
      */
-    private static StoreSeedReport runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
-            boolean aDryRun)
+    private static StagedSeed runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
+            boolean aDryRun, boolean aForce)
         throws IOException
     {
         Path target = aOptions.target().toAbsolutePath();
@@ -1791,13 +1817,25 @@ public final class CdiscValidate
                         : Files.createTempFile("metadata-cache-dry-run", ".zip");
                 try
                 {
-                    StoreSeedReport report = seedStaging(aSeeding, aOptions, staging, aDryRun);
-                    if (!aDryRun && !yieldedNothing(report))
+                    // SL-C14: read before seedStaging's baseline copy, so a publish during the
+                    // copy is caught too.
+                    @Nullable
+                    TargetState before = aDryRun ? null : TargetState.read(target);
+                    StagedSeed staged = seedStaging(aSeeding, aOptions, staging, aDryRun, aForce);
+                    if (!aDryRun && !yieldedNothing(staged.report()))
                     {
+                        if (before != null && before.changed(TargetState.read(target)))
+                        {
+                            throw new IOException("the store at " + aOptions.target()
+                                    + " changed during the seed; nothing was published. Seed"
+                                    + " again.");
+                        }
                         publish(staging, target);
                         published = true;
                     }
-                    return aDryRun ? report : retarget(report, staging, aOptions.target());
+                    return aDryRun ? staged
+                            : staged.withReport(
+                                    retarget(staged.report(), staging, aOptions.target()));
                 }
                 finally
                 {
@@ -1817,10 +1855,11 @@ public final class CdiscValidate
 
     /**
      * Seeds {@code aStaging}, pre-loaded with a copy of the existing store, and refuses a seed that
-     * must not replace it ({@link #productLoss}); the report still names the staging file.
+     * must not replace it ({@link #productLoss}) unless {@code aForce}; then the dropped products
+     * are read while the staged file still exists. The report still names the staging file.
      */
-    private static StoreSeedReport seedStaging(StoreSeeding aSeeding, StoreSeedOptions aOptions,
-            Path aStaging, boolean aDryRun)
+    private static StagedSeed seedStaging(StoreSeeding aSeeding, StoreSeedOptions aOptions,
+            Path aStaging, boolean aDryRun, boolean aForce)
         throws IOException
     {
         Path target = aOptions.target().toAbsolutePath();
@@ -1861,11 +1900,110 @@ public final class CdiscValidate
             String loss = productLoss(report, baseline, aStaging, aOptions.target());
             if (loss != null)
             {
-                throw new IOException(loss);
+                if (!aForce)
+                {
+                    throw new IOException(loss);
+                }
+                return new StagedSeed(report, droppedProducts(report, baseline, aStaging),
+                        baseline.newerFormat());
             }
         }
-        return report;
+        return new StagedSeed(report, List.of(), OptionalInt.empty());
     }
+
+    /**
+     * A staged seed's report and what its publication drops (SL-C6): a CLI-local carrier, so the
+     * engine's {@link StoreSeedReport} stays as it is and the dropped keys never join its
+     * {@code warnings()}, which decide the exit code.
+     *
+     * @param report
+     *            the seed's report
+     * @param dropped
+     *            the products the existing store holds and the published one does not, sorted;
+     *            empty unless {@code --seed-force} published a loss (and for the newer-format loss,
+     *            whose products cannot be listed)
+     * @param newerFormat
+     *            the format version of the NEWER-build store {@code --seed-force} replaced with a
+     *            product-less seed; empty otherwise
+     */
+    record StagedSeed(StoreSeedReport report, List<String> dropped, OptionalInt newerFormat)
+    {
+
+        StagedSeed
+        {
+            dropped = List.copyOf(dropped);
+        }
+
+
+        StagedSeed withReport(StoreSeedReport aReport)
+        {
+            return new StagedSeed(aReport, dropped, newerFormat);
+        }
+
+
+        /** The {@code dropped:} lines {@code seedCache} prints: one per product. */
+        List<String> droppedLines(Path aTarget)
+        {
+            if (newerFormat.isPresent())
+            {
+                return List.of("dropped: the products of the format " + newerFormat.getAsInt()
+                        + " store at " + aTarget + ", which this build cannot list");
+            }
+            return dropped.stream().map(key -> "dropped: " + key).toList();
+        }
+    }
+
+
+    /**
+     * The state of a seed target that tells a publication by another program apart (SL-C4 /
+     * SL-C14): presence, and for a present target its size, modification and creation times. No
+     * {@code fileKey()}: vfat, exFAT, CIFS {@code noserverino} and some FUSE mounts synthesise
+     * inode numbers that can change for an untouched file (CL-O21 L2). Two same-size writes inside
+     * one modification-time tick escape (FAT's 2 s granularity), harmless in practice: two seeds
+     * published within 2 s hold the same content.
+     *
+     * @param present
+     *            whether the target exists
+     * @param size
+     *            its size, 0 when absent
+     * @param modified
+     *            its last-modified time, {@code null} when absent
+     * @param created
+     *            its creation time, {@code null} when absent
+     */
+    record TargetState(boolean present, long size, @Nullable FileTime modified,
+            @Nullable FileTime created)
+    {
+
+        private static final TargetState ABSENT = new TargetState(false, 0, null, null);
+
+        /** Reads the target's state; a target that vanished while it was read is absent. */
+        static TargetState read(Path aTarget) throws IOException
+        {
+            try
+            {
+                BasicFileAttributes attributes = Files.readAttributes(aTarget,
+                        BasicFileAttributes.class);
+                return new TargetState(true, attributes.size(), attributes.lastModifiedTime(),
+                        attributes.creationTime());
+            }
+            catch (java.nio.file.NoSuchFileException _)
+            {
+                return ABSENT;
+            }
+        }
+
+
+        /**
+         * Whether {@code aNow} shows another publication: any component differs, the target is
+         * missing now, or it was absent and is present now.
+         */
+        boolean changed(TargetState aNow)
+        {
+            return !equals(aNow);
+        }
+    }
+
 
     /**
      * The products an existing store holds, as the seed report counts them: the seed supplements
@@ -1879,14 +2017,14 @@ public final class CdiscValidate
      *            format, an older one, or no store (RV-SEEDFOLD-confirm L-f: an explicit signal,
      *            never a sentinel version)
      */
-    record HeldProducts(Set<String> keys, java.util.OptionalInt newerFormat)
+    record HeldProducts(Set<String> keys, OptionalInt newerFormat)
     {
 
         /**
          * No store, an OLDER build's store, or one that does not open (unreadable): nothing this
          * build could serve.
          */
-        static final HeldProducts NONE = new HeldProducts(Set.of(), java.util.OptionalInt.empty());
+        static final HeldProducts NONE = new HeldProducts(Set.of(), OptionalInt.empty());
 
         HeldProducts
         {
@@ -1905,12 +2043,12 @@ public final class CdiscValidate
     {
         try
         {
-            return new HeldProducts(productKeys(aStore), java.util.OptionalInt.empty());
+            return new HeldProducts(productKeys(aStore), OptionalInt.empty());
         }
         catch (StoreFormatException e)
         {
             return e.writtenByNewerBuild()
-                    ? new HeldProducts(Set.of(), java.util.OptionalInt.of(e.foundVersion()))
+                    ? new HeldProducts(Set.of(), OptionalInt.of(e.foundVersion()))
                     : HeldProducts.NONE;
         }
         catch (IOException | RuntimeException e)
@@ -1943,7 +2081,9 @@ public final class CdiscValidate
      * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED H1: every one;
      * RV-SEEDFIX M2: any one), or it holds no product while the store was written by a NEWER build,
      * whose products this build cannot list (RV-SEEDFIX L1, also under {@code --seed-overwrite}'s
-     * deliberate replacement). No existing store, or an older build's: nothing to lose.
+     * deliberate replacement). No existing store, or an older build's: nothing to lose. The message
+     * ends with this surface's remedy, {@code --seed-force} (SL-C12), which publishes the loss
+     * ({@link #droppedProducts} then lists it); nothing downstream appends to it.
      *
      * @param aReport
      *            the staged seed's report
@@ -1961,9 +2101,9 @@ public final class CdiscValidate
         throws IOException
     {
         int staged = aReport.productsSeeded() + aReport.productsCarried();
-        String remedy = " Seed from a source that offers them (a complete pickle folder or"
-                + " archive, or the CDISC Library once every fetch succeeds), or delete the store"
-                + " first to drop them deliberately.";
+        String remedy = " Pass --seed-force to publish it anyway (the products are dropped), or"
+                + " seed from a source that offers them (a complete pickle folder or archive, or"
+                + " the CDISC Library once every fetch succeeds).";
         if (aBaseline.newerFormat().isPresent())
         {
             return staged > 0 ? null
@@ -1992,6 +2132,32 @@ public final class CdiscValidate
                         + " not offer them and the store's own cannot be carried (they were"
                         + " corrected under another errata register, --seed-overwrite ignores"
                         + " them, or their fetch failed), so the store is unchanged." + remedy;
+    }
+
+
+    /**
+     * The products {@link #productLoss} counts as dropped, as keys, for the {@code dropped:} lines
+     * a {@code --seed-force} run prints (SL-C6): every held one when the seed holds none, else
+     * those the staged store lacks; empty for a NEWER-build store, whose products cannot be listed.
+     * Called while the staged store still exists.
+     *
+     * @throws IOException
+     *             the staged store did not open
+     */
+    static List<String> droppedProducts(StoreSeedReport aReport, HeldProducts aBaseline,
+            Path aStaged)
+        throws IOException
+    {
+        if (aBaseline.newerFormat().isPresent() || aBaseline.keys().isEmpty())
+        {
+            return List.of();
+        }
+        Set<String> dropped = new java.util.TreeSet<>(aBaseline.keys());
+        if (aReport.productsSeeded() + aReport.productsCarried() > 0)
+        {
+            dropped.removeAll(productKeys(aStaged));
+        }
+        return List.copyOf(dropped);
     }
 
 
@@ -3909,6 +4075,9 @@ public final class CdiscValidate
         out.println("       --seed-work-dir <dir>       keep extracted pickles here");
         out.println("       --seed-overwrite            re-acquire everything, ignoring what the");
         out.println("                                   store already holds");
+        out.println("       --seed-force                publish a seed that would drop products");
+        out.println("                                   the store holds (they are listed); one");
+        out.println("                                   that yields nothing is never published");
         out.println("       --seed-dry-run              report without touching the store");
         out.println("       --codetables-dir <dir>      the folder of CDISC codetable mapping");
         out.println("                                   files read into the store's codetables");
@@ -4225,6 +4394,17 @@ public final class CdiscValidate
         @Option(names = "--seed-dry-run",
                 description = "Report what seeding would write without writing anything.")
         boolean seedDryRun;
+
+        /**
+         * SL-C12: publish a seed that would drop products the existing store holds (they are
+         * listed). Overrides product loss only: never a seed that yields nothing, nor the engine's
+         * refusal of a newer-format store ({@code --seed-overwrite} owns that).
+         */
+        @Option(names = "--seed-force",
+                description = "With --seed-cache*: publish a seed even when the new store would no"
+                        + " longer hold some of the products the existing store holds; they are"
+                        + " listed. A seed that yields nothing is never published.")
+        boolean seedForce;
 
         /**
          * G-350: the CDISC codetables folder a {@code --seed-cache*} run reads into the store's
@@ -4638,9 +4818,11 @@ public final class CdiscValidate
         /**
          * Seed-mode inputs that are silent no-ops outside a {@code --seed-cache*} run (G-350) —
          * joined to the ignore note there, so {@code --codetables-dir} on a validate run does not
-         * read as having loaded anything (the codetables are read at seed time only).
+         * read as having loaded anything (the codetables are read at seed time only), nor
+         * {@code --seed-force} as having forced anything (SL-C6).
          */
-        private static final Set<String> SEED_MODE_MODIFIER_NAMES = Set.of("--codetables-dir");
+        private static final Set<String> SEED_MODE_MODIFIER_NAMES = Set.of("--codetables-dir",
+                "--seed-force");
 
         /**
          * The per-type version-<em>selection</em> options (D6): meaningful in a validate run,

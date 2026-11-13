@@ -97,8 +97,9 @@ class CdiscValidateUsageTest
             "Metadata store seeding (runs standalone and exits):", "--seed-cache [<repoUri>]",
             "rebuild the unified metadata store from", "--seed-cache-from-dir <dir>",
             "--seed-cache-from-api", "(needs an API key)", "--seed-overwrite",
-            "re-acquire everything, ignoring what the", "store already holds", "--seed-dry-run",
-            "report without touching the store", "--codetables-dir <dir>",
+            "re-acquire everything, ignoring what the", "store already holds", "--seed-force",
+            "publish a seed that would drop products", "that yields nothing is never published",
+            "--seed-dry-run", "report without touching the store", "--codetables-dir <dir>",
             "the folder of CDISC codetable mapping", "COREJ_CODETABLES_DIR /",
             "dated on or before the bound CT apply.", "External dictionaries:",
             "--dictionaries-dir <dir>", "installed-dictionary store (default:",
@@ -223,7 +224,9 @@ class CdiscValidateUsageTest
         // "Forwarded with --remote (the server must list / it in /api/info capabilities)." (+1
         // for --cdash-scenario and --date-unknown-token, whose old note had a line of its own; +2
         // for --dataset-domain, --date-month-names and --date-layout, whose note shared a line).
-        assertEquals(201, lineCount, "help banner line count changed: " + lineCount);
+        // 204 since PLAN-feature-seed-product-loss-override P4 (SL-C12): the 3-line --seed-force
+        // entry after --seed-overwrite.
+        assertEquals(204, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();
