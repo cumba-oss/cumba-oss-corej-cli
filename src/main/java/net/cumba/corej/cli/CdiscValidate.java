@@ -25,7 +25,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
 import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
 import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
@@ -34,9 +37,11 @@ import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
+import net.cumba.cdisc.metadata.store.seed.StoreSupplements;
 import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetablesFromNewerReaderException;
 import net.cumba.cdisc.metadata.store.standards.ProductKeyResolver;
+import net.cumba.cdisc.metadata.store.standards.StoreCatalogue;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.core.report.LibraryValidator;
@@ -294,6 +299,15 @@ public final class CdiscValidate
 
     /** The default store's file name in {@link #APP_DIR_NAME}. */
     private static final String APP_STORE_FILE_NAME = "metadata-cache.zip";
+
+    /** The suffix of this surface's staging file beside the target. */
+    private static final String STAGING_SUFFIX = ".staging";
+
+    /**
+     * What follows the target's name in a staging file ({@code createTempFile}'s random number and
+     * {@link #STAGING_SUFFIX}), and in the seeder's own temporary file beside it.
+     */
+    private static final Pattern STAGING_TAIL = Pattern.compile("\\d+\\.staging(\\d+\\.seeding)?");
 
     /** The xlsx writer's declared per-sheet row cap; the option {@code -mr} feeds. */
     private static final String MAX_ROWS_PER_SHEET = "maxRowsPerSheet";
@@ -1685,7 +1699,7 @@ public final class CdiscValidate
 
     /**
      * Runs a seeder against a <b>staging</b> copy of the target and decides what reaches the real
-     * target. The engine's seeders always rebuild and replace their target; this surface has two
+     * target. The engine's seeders always rebuild and replace their target; this surface has three
      * reasons to keep that away from the real one:
      * <ul>
      * <li>{@code --seed-dry-run}, which the engine's seeders do not have: the run seeds a temporary
@@ -1694,12 +1708,16 @@ public final class CdiscValidate
      * <li>a seed that {@linkplain #yieldedNothing yields no metadata} (F-cli-05): its diagnosis
      * says the target "is unchanged", and it must be. Seeding the target directly wrote an empty
      * store on a fresh home and, under {@code --seed-overwrite} (which ignores the existing store
-     * whole) or over a baseline whose products are not carried, REPLACED a filled store with an
-     * empty one.</li>
+     * whole), REPLACED a filled store with an empty one;</li>
+     * <li>a seed that {@linkplain #dropsEveryProduct drops every product} the existing store holds
+     * (RV-CLI-SEED H1): a store corrected under another errata register cannot carry its products,
+     * while its CT packages are carried regardless, so a source that offers no product published a
+     * CT-only store and lost them all with exit 0. It is refused, naming the real target.</li>
      * </ul>
-     * A real run stages beside the target (so the publishing move is atomic, as the seeder's own),
-     * moves the staging file onto the target only when the seed yielded metadata, and removes the
-     * target's directory again when it created it for nothing. Its report names the real target.
+     * A real run sweeps the staging files an interrupted run left, stages beside the target (so the
+     * publishing move is atomic, as the seeder's own), moves the staging file onto the target only
+     * when the seed yielded metadata and keeps the products, and removes every directory level it
+     * created for nothing. Its report names the real target.
      */
     private static StoreSeedReport runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
             boolean aDryRun)
@@ -1711,17 +1729,32 @@ public final class CdiscValidate
         {
             throw new IOException("store target has no parent directory: " + target);
         }
-        boolean parentExisted = Files.isDirectory(parent);
-        // A dry run stages outside the target's directory: it must not even create it.
-        Path staging = aDryRun ? Files.createTempFile("metadata-cache-dry-run", ".zip")
-                : Files.createTempFile(Files.createDirectories(parent),
-                        target.getFileName().toString(), ".staging");
+        // The outermost directory this run creates (null: none, or a dry run, which creates none
+        // and so removes none).
+        @Nullable
+        Path firstCreated = aDryRun ? null : firstMissing(parent);
+        @Nullable
+        Path staging = null;
         boolean published = false;
         try
         {
+            if (aDryRun)
+            {
+                // A dry run stages outside the target's directory: it must not even create it.
+                staging = Files.createTempFile("metadata-cache-dry-run", ".zip");
+            }
+            else
+            {
+                Files.createDirectories(parent);
+                sweepStaleStaging(target);
+                staging = Files.createTempFile(parent, target.getFileName().toString(),
+                        STAGING_SUFFIX);
+            }
+            int baselineProducts = 0;
             if (Files.isRegularFile(target))
             {
                 Files.copy(target, staging, StandardCopyOption.REPLACE_EXISTING);
+                baselineProducts = heldProducts(target);
             }
             else
             {
@@ -1740,11 +1773,24 @@ public final class CdiscValidate
             catch (IOException | RuntimeException e)
             {
                 String message = e.getMessage();
-                if (aDryRun || message == null || !message.contains(staging.toString()))
+                String renamed = message == null || aDryRun ? message
+                        : naming(message, staging, aOptions.target());
+                if (renamed == null || renamed.equals(message))
                 {
                     throw e;
                 }
-                throw naming(e, message.replace(staging.toString(), aOptions.target().toString()));
+                throw naming(e, renamed);
+            }
+            // Nothing at all is the diagnosis of its own (the caller's), and nothing is published.
+            if (!yieldedNothing(report) && dropsEveryProduct(report, baselineProducts))
+            {
+                throw new IOException(aOptions.target() + " holds " + baselineProducts
+                        + " products and the seed holds none: publishing it would drop every one"
+                        + " of them, so the store is unchanged. The seed source offers no product,"
+                        + " and the store's own cannot be carried (they were corrected under"
+                        + " another errata register, or --seed-overwrite ignores them). Seed from"
+                        + " a source that offers the products, or delete the store first to drop"
+                        + " them deliberately.");
             }
             if (aDryRun)
             {
@@ -1755,22 +1801,139 @@ public final class CdiscValidate
                 publish(staging, target);
                 published = true;
             }
-            return retarget(report, aOptions.target());
+            return retarget(report, staging, aOptions.target());
         }
         finally
         {
-            Files.deleteIfExists(staging);
-            if (!published && !parentExisted)
+            deleteQuietly(staging);
+            if (!published && firstCreated != null)
             {
-                try
-                {
-                    Files.deleteIfExists(parent);
-                }
-                catch (DirectoryNotEmptyException _)
-                {
-                    // Someone else wrote there meanwhile: theirs, so it stays.
-                    LOGGER.log(System.Logger.Level.DEBUG, "{0} is not empty - kept", parent);
-                }
+                removeCreatedLevels(parent, firstCreated);
+            }
+        }
+    }
+
+
+    /**
+     * The products the existing store holds, counted by the store's own catalogue as the seed
+     * report counts them: the seed supplements aside (they complete a store, they are not one). A
+     * store that does not open (unreadable, another format) counts as holding none: this build
+     * cannot serve them.
+     */
+    private static int heldProducts(Path aStore)
+    {
+        Set<String> supplements = StoreSupplements.shippedKeys();
+        try (MetadataStore store = MetadataStore.open(aStore))
+        {
+            return (int) new StoreCatalogue(store).heldProducts().stream()
+                    .filter(key -> !supplements.contains(key)).count();
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "{0} did not open to count its products: {1}",
+                    aStore, e.getMessage());
+            return 0;
+        }
+    }
+
+
+    /**
+     * Whether a seed would lose every product of the existing store: the staged store holds none
+     * (seeded or carried), the existing one held some (RV-CLI-SEED H1, option A). A CT-only refresh
+     * that carries the products is not one.
+     */
+    static boolean dropsEveryProduct(StoreSeedReport aReport, int aBaselineProducts)
+    {
+        return aBaselineProducts > 0 && aReport.productsSeeded() + aReport.productsCarried() == 0;
+    }
+
+
+    /**
+     * Removes the staging files an earlier run left beside {@code aTarget} — interrupted (Ctrl-C,
+     * kill), so its {@code finally} never ran. Only this surface's names for this target's store
+     * match; a file that cannot be removed is logged and left.
+     */
+    private static void sweepStaleStaging(Path aTarget)
+    {
+        String name = aTarget.getFileName().toString();
+        try (var siblings = Files.list(aTarget.getParent()))
+        {
+            siblings.filter(p ->
+            {
+                String sibling = p.getFileName().toString();
+                return sibling.startsWith(name)
+                        && STAGING_TAIL.matcher(sibling.substring(name.length())).matches();
+            }).forEach(CdiscValidate::deleteQuietly);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "stale staging files beside {0} not swept: {1}",
+                    aTarget, e.getMessage());
+        }
+    }
+
+
+    /**
+     * Deletes a file of this run's own making; a failure is logged, never thrown — it must not
+     * replace the run's real result or exception (RV-CLI-SEED L3).
+     */
+    private static void deleteQuietly(@Nullable Path aFile)
+    {
+        if (aFile == null)
+        {
+            return;
+        }
+        try
+        {
+            Files.deleteIfExists(aFile);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOGGER.log(System.Logger.Level.WARNING, "{0} could not be removed: {1}", aFile,
+                    e.getMessage());
+        }
+    }
+
+
+    /** The outermost missing directory of {@code aDir}'s ancestry ({@code aDir} included). */
+    private static @Nullable Path firstMissing(Path aDir)
+    {
+        @Nullable
+        Path missing = null;
+        for (@Nullable
+        Path level = aDir; level != null && !Files.exists(level); level = level.getParent())
+        {
+            missing = level;
+        }
+        return missing;
+    }
+
+
+    /**
+     * Removes the directory levels this run created, innermost first, up to {@code aFirstCreated};
+     * a level that is no longer empty (someone else wrote there meanwhile) stops it, and a level
+     * that existed before is never reached.
+     */
+    private static void removeCreatedLevels(Path aDir, Path aFirstCreated)
+    {
+        for (@Nullable
+        Path level = aDir; level != null
+                && level.startsWith(aFirstCreated); level = level.getParent())
+        {
+            try
+            {
+                Files.deleteIfExists(level);
+            }
+            catch (DirectoryNotEmptyException _)
+            {
+                LOGGER.log(System.Logger.Level.DEBUG, "{0} is not empty - kept", level);
+                return;
+            }
+            catch (IOException | RuntimeException e)
+            {
+                LOGGER.log(System.Logger.Level.WARNING, "{0} could not be removed: {1}", level,
+                        e.getMessage());
+                return;
             }
         }
     }
@@ -1803,6 +1966,18 @@ public final class CdiscValidate
     }
 
 
+    /**
+     * {@code aText} with the staging file's path replaced by the target's where it is the whole
+     * path (RV-CLI-SEED L1): the seeder's own temporary file {@code <staging>NNN.seeding} keeps its
+     * name, so a failed move onto the staging file never reads as one onto the real target.
+     */
+    private static String naming(String aText, Path aStaging, Path aTarget)
+    {
+        return aText.replaceAll(Pattern.quote(aStaging.toString()) + "(?![\\w.-])",
+                Matcher.quoteReplacement(aTarget.toString()));
+    }
+
+
     /** Replaces the target with the staged store: atomically where the file system can. */
     private static void publish(Path aStaging, Path aTarget) throws IOException
     {
@@ -1818,16 +1993,23 @@ public final class CdiscValidate
     }
 
 
-    /** The report as the seeder would have written it for the real target, not the staging file. */
-    private static StoreSeedReport retarget(StoreSeedReport aReport, Path aTarget)
+    /**
+     * The report as the seeder would have written it for the real target, not the staging file: the
+     * target, and every line that can name the file (warnings, misses, details, codetables lines).
+     */
+    private static StoreSeedReport retarget(StoreSeedReport aReport, Path aStaging, Path aTarget)
     {
+        UnaryOperator<List<String>> lines = list -> list.stream()
+                .map(line -> naming(line, aStaging, aTarget)).toList();
         return new StoreSeedReport(aReport.productsSeeded(), aReport.productsCarried(),
                 aReport.ctPackagesFetched(), aReport.ctPackagesCarried(),
-                aReport.ctPackagesMissed(), aReport.warnings(), aReport.sourceRef(), aTarget,
-                aReport.storeBytes(), aReport.normalisations(), aReport.errataApplied(),
-                aReport.errataStale(), aReport.errataUnreached(), aReport.errataNotApplicable(),
-                aReport.footnoteLabels(), aReport.supplemented(), aReport.supplementSkipped(),
-                aReport.supplementReplaced(), aReport.codetableLines());
+                lines.apply(aReport.ctPackagesMissed()), lines.apply(aReport.warnings()),
+                aReport.sourceRef(), aTarget, aReport.storeBytes(), aReport.normalisations(),
+                aReport.errataApplied(), lines.apply(aReport.errataStale()),
+                aReport.errataUnreached(), aReport.errataNotApplicable(),
+                lines.apply(aReport.footnoteLabels()), aReport.supplemented(),
+                lines.apply(aReport.supplementSkipped()), lines.apply(aReport.supplementReplaced()),
+                lines.apply(aReport.codetableLines()));
     }
 
 
@@ -4340,7 +4522,7 @@ public final class CdiscValidate
                 // C2-06: the parens must be BALANCED and the tuple's second element must be a
                 // Python bool. "^\\(?…\\)?$" made each paren independently optional, so "(5",
                 // "5)" and "(5, True" were read as 5, and "[A-Za-z]+" accepted "(5, banana)".
-                java.util.regex.Matcher m = java.util.regex.Pattern
+                Matcher m = Pattern
                         .compile("^(?:(-?\\d+)"
                                 + "|\\(\\s*(-?\\d+)\\s*(?:,\\s*([Tt]rue|[Ff]alse)\\s*)?\\))$")
                         .matcher(a.maxErrorsRaw.trim());

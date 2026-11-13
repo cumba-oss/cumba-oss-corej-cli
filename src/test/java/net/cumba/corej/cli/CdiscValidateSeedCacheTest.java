@@ -45,6 +45,10 @@ import org.junit.jupiter.api.io.TempDir;
 class CdiscValidateSeedCacheTest
 {
 
+    /** An errata register digest no build ships: the store was corrected under another one. */
+    private static final String OTHER_ERRATA = "sha256:"
+            + "0000000000000000000000000000000000000000000000000000000000000000";
+
     private record Run(int exitCode, String out, String err)
     {
     }
@@ -702,6 +706,15 @@ class CdiscValidateSeedCacheTest
     /** The relabel trick the store tests use: rewrite the manifest's formatVersion in place. */
     static void relabelFormatVersion(Path aStore, int aVersion) throws IOException
     {
+        rewriteManifest(aStore, manifest -> manifest.replaceFirst("\"formatVersion\" : \\d+",
+                "\"formatVersion\" : " + aVersion));
+    }
+
+
+    /** Rewrites the store's manifest in place (the store's open checks the parts, not it). */
+    private static void rewriteManifest(Path aStore, java.util.function.UnaryOperator<String> aEdit)
+        throws IOException
+    {
         Map<String, byte[]> entries = new LinkedHashMap<>();
         try (ZipFile zip = new ZipFile(aStore.toFile()))
         {
@@ -713,9 +726,8 @@ class CdiscValidateSeedCacheTest
             }
         }
         String manifest = new String(entries.get("manifest.json"), StandardCharsets.UTF_8);
-        String relabelled = manifest.replaceFirst("\"formatVersion\" : \\d+",
-                "\"formatVersion\" : " + aVersion);
-        assertTrue(!relabelled.equals(manifest), "the relabel must change the manifest");
+        String relabelled = aEdit.apply(manifest);
+        assertTrue(!relabelled.equals(manifest), "the rewrite must change the manifest");
         entries.put("manifest.json", relabelled.getBytes(StandardCharsets.UTF_8));
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(aStore)))
         {
@@ -967,6 +979,186 @@ class CdiscValidateSeedCacheTest
                         "seeded 0 products (0 carried), 1 CT packages fetched, 1" + " carried"),
                 run.err());
         assertFalse(run.err().contains("yielded no metadata"), run.err());
+    }
+
+
+    /**
+     * RV-CLI-SEED H1: a filled store whose products were corrected under ANOTHER errata register
+     * cannot carry them, and every CT package is carried regardless; a source that offers no
+     * product used to publish a CT-only store, dropping every product, with exit 0. The seed is
+     * refused instead (exit 1, naming the real target and why), the store keeps its bytes and no
+     * staging file is left — also under {@code --seed-overwrite} with a CT-only source.
+     */
+    @Test
+    void aSeedThatWouldDropEveryProductIsRefusedAndTheStoreKept(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        relabelErrataRegister(store, OTHER_ERRATA);
+        byte[] before = Files.readAllBytes(store);
+        Path empty = Files.createDirectories(root.resolve("no-pickles"));
+
+        Run run = invoke("--seed-cache-from-dir", empty.toString(), "-ca", store.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
+                + " holds 1 products and the seed holds none"), run.err());
+        assertFalse(run.err().contains(".staging"), run.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
+                "the existing store must keep its bytes: " + run.err());
+        assertOnlyTheStore(store);
+
+        Path ctOnly = Files.createDirectories(root.resolve("ct-only"));
+        writeCtPackage(ctOnly, "sdtmct-2024-12-20");
+        Run overwrite = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString(),
+                "--seed-overwrite");
+
+        assertEquals(1, overwrite.exitCode(), overwrite.err());
+        assertTrue(overwrite.err().contains("holds 1 products and the seed holds none"),
+                overwrite.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
+                "the existing store must keep its bytes: " + overwrite.err());
+        assertOnlyTheStore(store);
+    }
+
+
+    /**
+     * The H1 refusal does not reach a CT-only refresh over a store whose products are carried: the
+     * store's register is this build's, so its product stays and the new package joins it.
+     */
+    @Test
+    void aCtOnlyRefreshCarryingTheProductsIsPublished(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        Path ctOnly = Files.createDirectories(root.resolve("ct-only"));
+        writeCtPackage(ctOnly, "sdtmct-2024-12-20");
+
+        Run run = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString());
+
+        assertFalse(run.err().contains("Error:"), run.err());
+        assertTrue(run.err().contains("seeded 0 products (1 carried), 1 CT packages fetched"),
+                run.err());
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            assertTrue(s.product("standards/sdtmig/3-4").isPresent(), run.err());
+            assertTrue(s.ctPackage("sdtmct-2024-12-20").isPresent(), run.err());
+        }
+    }
+
+
+    /**
+     * RV-CLI-SEED L5: a refusal by the engine (here a NEWER-format store) leaves the store's bytes
+     * and no staging file beside it.
+     */
+    @Test
+    void aRefusedSeedLeavesTheStoreAndNoStagingFile(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        int current;
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            current = s.manifest().formatVersion();
+        }
+        relabelFormatVersion(store, current + 1);
+        byte[] before = Files.readAllBytes(store);
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("newer build"), run.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)), run.err());
+        assertOnlyTheStore(store);
+    }
+
+
+    /**
+     * RV-CLI-SEED L1: the engine's warning about an unreadable existing store names the file it was
+     * given; the operator reads the real target, never the staging file that is gone.
+     */
+    @Test
+    void aWarningNamesTheTargetNotTheStagingFile(@TempDir Path root) throws Exception
+    {
+        Path store = Files.createDirectories(root.resolve("store")).resolve("metadata-cache.zip");
+        Files.writeString(store, "not a zip");
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("  warning: " + store + ": existing store is unreadable"),
+                run.err());
+        assertFalse(run.err().contains(".staging"), run.err());
+        assertOnlyTheStore(store);
+    }
+
+
+    /**
+     * RV-CLI-SEED L2: a staging file an interrupted run left beside the store (Ctrl-C, kill — no
+     * {@code finally} runs) is swept by the next run.
+     */
+    @Test
+    void aStaleStagingFileIsSweptByTheNextRun(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(store.getParent());
+        Files.writeString(dir.resolve("metadata-cache.zip8123.staging"), "interrupted");
+        Files.writeString(dir.resolve("metadata-cache.zip8123.staging77.seeding"), "interrupted");
+        Path foreign = Files.writeString(dir.resolve("other.zip1.staging"), "not ours");
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        try (var listing = Files.list(dir))
+        {
+            assertEquals(List.of(store, foreign), listing.sorted().toList(),
+                    "the stale staging files are gone, another store's are not");
+        }
+    }
+
+
+    /**
+     * RV-CLI-SEED L4 (a): an empty seed into a store several new directories deep removes every
+     * level it created, and none that existed before.
+     */
+    @Test
+    void anEmptySeedRemovesEveryDirectoryLevelItCreated(@TempDir Path root) throws Exception
+    {
+        Path existing = Files.createDirectories(root.resolve("existing"));
+        Path store = existing.resolve("new").resolve("a").resolve("b").resolve("store.zip");
+        Path empty = Files.createDirectories(root.resolve("no-pickles"));
+
+        Run run = invoke("--seed-cache-from-dir", empty.toString(), "-ca", store.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertFalse(Files.exists(existing.resolve("new")), run.err());
+        assertTrue(Files.isDirectory(existing), "a directory that existed before stays");
+    }
+
+
+    private static void assertOnlyTheStore(Path aStore) throws IOException
+    {
+        try (var listing = Files.list(aStore.getParent()))
+        {
+            assertEquals(List.of(aStore), listing.toList(), "no staging file may be left behind");
+        }
+    }
+
+
+    /** Rewrites the store's recorded errata register digest (this build's) to {@code aDigest}. */
+    private static void relabelErrataRegister(Path aStore, String aDigest) throws IOException
+    {
+        String current = net.cumba.cdisc.metadata.store.seed.StoreErrata.shippedDigest();
+        rewriteManifest(aStore, manifest -> manifest.replace(current, aDigest));
     }
 
 
