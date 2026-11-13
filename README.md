@@ -493,7 +493,9 @@ the new store no longer holds, and the loss itself leaves the exit code at 0. `-
 refuses or lists the same way and touches nothing. A seed that yields no metadata is never
 published, `--seed-force` or not, and the force does not override the refusal of a newer build's
 store (that stays `--seed-overwrite`). A store another program published while the seed ran (the
-data browser, a second CLI run) is never overwritten: the seed exits 1 saying so; seed again.
+data browser, a second CLI run) is detected before the move and not overwritten: the seed exits 1
+saying so; seed again. (A write in the microseconds between that check and the move, or a network
+file system that caches file attributes, can still escape it.)
 
 ⚠ **Store format 5 (2026-10-03).** Format 5 adds the errata register (corrections of CDISC Library
 content, each citing its printed source) and text normalisation; format 4 (2026-09-28) added the

@@ -1771,7 +1771,7 @@ public final class CdiscValidate
      * re-seeded like a fresh home (RV-SEEDFOLD-confirm MED-A). A seed onto a fresh home (no store
      * yet) has nothing to lose: published, partial or not, with its warnings and exit code.</li>
      * </ul>
-     * A real run also never publishes over a store another program published while it ran (SL-C14:
+     * A real run also does not publish over a store another program published while it ran (SL-C14:
      * the data browser's store is this surface's default target, and its seeds take minutes): the
      * target's state is read before the baseline copy and compared before the move, and a change is
      * refused, {@code --seed-force} or not ({@link TargetState}). A real run sweeps the staging
@@ -1960,7 +1960,9 @@ public final class CdiscValidate
      * {@code fileKey()}: vfat, exFAT, CIFS {@code noserverino} and some FUSE mounts synthesise
      * inode numbers that can change for an untouched file (CL-O21 L2). Two same-size writes inside
      * one modification-time tick escape (FAT's 2 s granularity), harmless in practice: two seeds
-     * published within 2 s hold the same content.
+     * published within 2 s hold the same content. Nor does it close the window between the final
+     * read and the move (microseconds), or see through a file system that caches attributes (SMB /
+     * CIFS {@code actimeo}).
      *
      * @param present
      *            whether the target exists
