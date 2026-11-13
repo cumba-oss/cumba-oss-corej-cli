@@ -300,14 +300,33 @@ public final class CdiscValidate
     /** The default store's file name in {@link #APP_DIR_NAME}. */
     private static final String APP_STORE_FILE_NAME = "metadata-cache.zip";
 
-    /** The suffix of this surface's staging file beside the target. */
+    /**
+     * The suffix of this surface's staging file beside the target,
+     * {@code <store>.<digits>.staging}: the separator after the store's name keeps one store's
+     * sweep off another's whose name only extends it ({@code cache5} and {@code cache51};
+     * RV-SEEDFIX M1).
+     */
     private static final String STAGING_SUFFIX = ".staging";
 
     /**
-     * What follows the target's name in a staging file ({@code createTempFile}'s random number and
-     * {@link #STAGING_SUFFIX}), and in the seeder's own temporary file beside it.
+     * The suffix of the lock file a live run holds beside its staging file for the whole run
+     * ({@code <staging>.lock}; RV-SEEDFIX M1): the sweep leaves every staging file whose lock is
+     * held.
      */
-    private static final Pattern STAGING_TAIL = Pattern.compile("\\d+\\.staging(\\d+\\.seeding)?");
+    private static final String STAGING_LOCK_SUFFIX = ".lock";
+
+    /**
+     * What follows the target's name in this surface's staging files: the staging file, the
+     * seeder's own temporary file beside it ({@code <staging><digits>.seeding}) and its lock; group
+     * 1 is the staging file's number.
+     */
+    private static final String STAGING_TAIL = "\\.(\\d+)\\.staging(?:\\d+\\.seeding|\\.lock)?";
+
+    /**
+     * How old a staging file must be before a later run may sweep it, its lock aside (RV-SEEDFIX
+     * M1, belt and braces): no seed runs this long.
+     */
+    private static final java.time.Duration STAGING_STALE_AFTER = java.time.Duration.ofHours(24);
 
     /** The xlsx writer's declared per-sheet row cap; the option {@code -mr} feeds. */
     private static final String MAX_ROWS_PER_SHEET = "maxRowsPerSheet";
@@ -1709,15 +1728,22 @@ public final class CdiscValidate
      * says the target "is unchanged", and it must be. Seeding the target directly wrote an empty
      * store on a fresh home and, under {@code --seed-overwrite} (which ignores the existing store
      * whole), REPLACED a filled store with an empty one;</li>
-     * <li>a seed that {@linkplain #dropsEveryProduct drops every product} the existing store holds
-     * (RV-CLI-SEED H1): a store corrected under another errata register cannot carry its products,
-     * while its CT packages are carried regardless, so a source that offers no product published a
-     * CT-only store and lost them all with exit 0. It is refused, naming the real target.</li>
+     * <li>a seed that {@linkplain #productLoss drops a product} the existing store holds: one that
+     * is neither seeded nor carried (RV-CLI-SEED H1, RV-SEEDFIX M2). A store corrected under
+     * another errata register cannot carry its products, so a source that offers only some of them
+     * (a partial pickle folder, a CDISC Library fetch that failed) published a store without the
+     * rest, and one that offers none a CT-only store, with exit 0. The seed is refused, naming the
+     * real target and the products it would drop; the store keeps its bytes. A store of another
+     * format, whose products this build cannot list, is replaced only by a seed holding products
+     * (RV-SEEDFIX L1). A seed onto a fresh home (no store yet) has nothing to lose: published,
+     * partial or not, with its warnings and exit code.</li>
      * </ul>
-     * A real run sweeps the staging files an interrupted run left, stages beside the target (so the
-     * publishing move is atomic, as the seeder's own), moves the staging file onto the target only
-     * when the seed yielded metadata and keeps the products, and removes every directory level it
-     * created for nothing. Its report names the real target.
+     * A real run sweeps the staging files an interrupted run left (only those whose lock is free
+     * and which are a day old: never a live run's, RV-SEEDFIX M1), stages beside the target under a
+     * lock it holds for the whole run (so the publishing move is atomic, as the seeder's own),
+     * moves the staging file onto the target only when the seed yielded metadata and keeps the
+     * products, and removes every directory level it created for nothing. Its report names the real
+     * target.
      */
     private static StoreSeedReport runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
             boolean aDryRun)
@@ -1733,79 +1759,40 @@ public final class CdiscValidate
         // and so removes none).
         @Nullable
         Path firstCreated = aDryRun ? null : firstMissing(parent);
-        @Nullable
-        Path staging = null;
         boolean published = false;
         try
         {
-            if (aDryRun)
-            {
-                // A dry run stages outside the target's directory: it must not even create it.
-                staging = Files.createTempFile("metadata-cache-dry-run", ".zip");
-            }
-            else
+            if (!aDryRun)
             {
                 Files.createDirectories(parent);
                 sweepStaleStaging(target);
-                staging = Files.createTempFile(parent, target.getFileName().toString(),
-                        STAGING_SUFFIX);
             }
-            int baselineProducts = 0;
-            if (Files.isRegularFile(target))
+            // A dry run stages outside the target's directory, unlocked: it must not even create
+            // the directory. A real run stages beside the target under its lock (RV-SEEDFIX M1);
+            // the staging file goes first, then the lock.
+            try (@Nullable
+            StagingLock lock = aDryRun ? null : StagingLock.create(target))
             {
-                Files.copy(target, staging, StandardCopyOption.REPLACE_EXISTING);
-                baselineProducts = heldProducts(target);
-            }
-            else
-            {
-                // The seeder must see an ABSENT baseline, not an empty file it would warn about.
-                Files.delete(staging);
-            }
-            // The codetables folder travels into the staged run too: it reads (and reports) the
-            // folder exactly as a direct run would.
-            StoreSeedReport report;
-            try
-            {
-                report = aSeeding.seed(
-                        new StoreSeedOptions(staging, aOptions.refresh(), aOptions.fetchedAt(),
-                                aOptions.provenanceOverride(), aOptions.codetablesDir()));
-            }
-            catch (IOException | RuntimeException e)
-            {
-                String message = e.getMessage();
-                String renamed = message == null || aDryRun ? message
-                        : naming(message, staging, aOptions.target());
-                if (renamed == null || renamed.equals(message))
+                Path staging = lock != null ? lock.staging()
+                        : Files.createTempFile("metadata-cache-dry-run", ".zip");
+                try
                 {
-                    throw e;
+                    StoreSeedReport report = seedStaging(aSeeding, aOptions, staging, aDryRun);
+                    if (!aDryRun && !yieldedNothing(report))
+                    {
+                        publish(staging, target);
+                        published = true;
+                    }
+                    return aDryRun ? report : retarget(report, staging, aOptions.target());
                 }
-                throw naming(e, renamed);
+                finally
+                {
+                    deleteQuietly(staging);
+                }
             }
-            // Nothing at all is the diagnosis of its own (the caller's), and nothing is published.
-            if (!yieldedNothing(report) && dropsEveryProduct(report, baselineProducts))
-            {
-                throw new IOException(aOptions.target() + " holds " + baselineProducts
-                        + " products and the seed holds none: publishing it would drop every one"
-                        + " of them, so the store is unchanged. The seed source offers no product,"
-                        + " and the store's own cannot be carried (they were corrected under"
-                        + " another errata register, or --seed-overwrite ignores them). Seed from"
-                        + " a source that offers the products, or delete the store first to drop"
-                        + " them deliberately.");
-            }
-            if (aDryRun)
-            {
-                return report;
-            }
-            if (!yieldedNothing(report))
-            {
-                publish(staging, target);
-                published = true;
-            }
-            return retarget(report, staging, aOptions.target());
         }
         finally
         {
-            deleteQuietly(staging);
             if (!published && firstCreated != null)
             {
                 removeCreatedLevels(parent, firstCreated);
@@ -1815,63 +1802,348 @@ public final class CdiscValidate
 
 
     /**
-     * The products the existing store holds, counted by the store's own catalogue as the seed
-     * report counts them: the seed supplements aside (they complete a store, they are not one). A
-     * store that does not open (unreadable, another format) counts as holding none: this build
-     * cannot serve them.
+     * Seeds {@code aStaging}, pre-loaded with a copy of the existing store, and refuses a seed that
+     * must not replace it ({@link #productLoss}); the report still names the staging file.
      */
-    private static int heldProducts(Path aStore)
+    private static StoreSeedReport seedStaging(StoreSeeding aSeeding, StoreSeedOptions aOptions,
+            Path aStaging, boolean aDryRun)
+        throws IOException
     {
-        Set<String> supplements = StoreSupplements.shippedKeys();
-        try (MetadataStore store = MetadataStore.open(aStore))
+        Path target = aOptions.target().toAbsolutePath();
+        HeldProducts baseline = HeldProducts.NONE;
+        if (Files.isRegularFile(target))
         {
-            return (int) new StoreCatalogue(store).heldProducts().stream()
-                    .filter(key -> !supplements.contains(key)).count();
+            Files.copy(target, aStaging, StandardCopyOption.REPLACE_EXISTING);
+            baseline = heldProducts(target);
+        }
+        else
+        {
+            // The seeder must see an ABSENT baseline, not an empty file it would warn about.
+            Files.delete(aStaging);
+        }
+        // The codetables folder travels into the staged run too: it reads (and reports) the
+        // folder exactly as a direct run would.
+        StoreSeedReport report;
+        try
+        {
+            report = aSeeding.seed(new StoreSeedOptions(aStaging, aOptions.refresh(),
+                    aOptions.fetchedAt(), aOptions.provenanceOverride(), aOptions.codetablesDir()));
+        }
+        catch (IOException | RuntimeException e)
+        {
+            String message = e.getMessage();
+            String renamed = message == null || aDryRun ? message
+                    : naming(message, aStaging, aOptions.target());
+            if (renamed == null || renamed.equals(message))
+            {
+                throw e;
+            }
+            throw naming(e, renamed);
+        }
+        // Nothing at all is the diagnosis of its own (the caller's), and nothing is published.
+        if (!yieldedNothing(report))
+        {
+            @Nullable
+            String loss = productLoss(report, baseline, aStaging, aOptions.target());
+            if (loss != null)
+            {
+                throw new IOException(loss);
+            }
+        }
+        return report;
+    }
+
+    /**
+     * The products an existing store holds, as the seed report counts them: the seed supplements
+     * aside (they complete a store, they are not one).
+     *
+     * @param keys
+     *            the held product keys, sorted; empty for a store of another format
+     * @param otherFormat
+     *            the store's format version when it is not this build's ({@code 0}: this build's,
+     *            or no store): its products cannot be listed, so it counts as holding some
+     *            (RV-SEEDFIX L1)
+     */
+    record HeldProducts(Set<String> keys, int otherFormat)
+    {
+
+        /** No store, or one that does not open (unreadable): nothing this build could serve. */
+        static final HeldProducts NONE = new HeldProducts(Set.of(), 0);
+
+        HeldProducts
+        {
+            keys = Set.copyOf(new java.util.TreeSet<>(keys));
+        }
+    }
+
+    /**
+     * The products the existing store holds ({@link HeldProducts}). A store of another format
+     * (newer or older) holds products this build cannot list; a store that does not open otherwise
+     * (unreadable, not a store) counts as holding none: this build cannot serve them.
+     */
+    private static HeldProducts heldProducts(Path aStore)
+    {
+        try
+        {
+            return new HeldProducts(productKeys(aStore), 0);
+        }
+        catch (StoreFormatException e)
+        {
+            return new HeldProducts(Set.of(), e.foundVersion());
         }
         catch (IOException | RuntimeException e)
         {
             LOGGER.log(System.Logger.Level.DEBUG, "{0} did not open to count its products: {1}",
                     aStore, e.getMessage());
-            return 0;
+            return HeldProducts.NONE;
         }
     }
 
 
     /**
-     * Whether a seed would lose every product of the existing store: the staged store holds none
-     * (seeded or carried), the existing one held some (RV-CLI-SEED H1, option A). A CT-only refresh
-     * that carries the products is not one.
+     * The product keys a store holds, by the store's own catalogue: the seed supplements aside. ⚠ A
+     * full load of the store: the store module has no manifest-only read (RV-SEEDFIX L3).
      */
-    static boolean dropsEveryProduct(StoreSeedReport aReport, int aBaselineProducts)
+    private static Set<String> productKeys(Path aStore) throws IOException
     {
-        return aBaselineProducts > 0 && aReport.productsSeeded() + aReport.productsCarried() == 0;
+        Set<String> supplements = StoreSupplements.shippedKeys();
+        try (MetadataStore store = MetadataStore.open(aStore))
+        {
+            return new StoreCatalogue(store).heldProducts().stream()
+                    .filter(key -> !supplements.contains(key))
+                    .collect(Collectors.toCollection(java.util.TreeSet::new));
+        }
+    }
+
+
+    /**
+     * Why a seed must not replace the existing store, or {@code null} when it may: it would drop a
+     * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED H1: every one;
+     * RV-SEEDFIX M2: any one), or it holds no product while the store is of another format whose
+     * products this build cannot list (RV-SEEDFIX L1, also under {@code --seed-overwrite}'s
+     * deliberate replacement). No existing store: nothing to lose.
+     *
+     * @param aReport
+     *            the staged seed's report
+     * @param aBaseline
+     *            what the existing store holds
+     * @param aStaged
+     *            the staged store, read for its product keys when the store held some
+     * @param aTarget
+     *            the real target, which the message names
+     * @throws IOException
+     *             the staged store did not open
+     */
+    static @Nullable String productLoss(StoreSeedReport aReport, HeldProducts aBaseline,
+            Path aStaged, Path aTarget)
+        throws IOException
+    {
+        int staged = aReport.productsSeeded() + aReport.productsCarried();
+        String remedy = " Seed from a source that offers them (a complete pickle folder or"
+                + " archive, or the CDISC Library once every fetch succeeds), or delete the store"
+                + " first to drop them deliberately.";
+        if (aBaseline.otherFormat() != 0)
+        {
+            return staged > 0 ? null
+                    : aTarget + " is a format " + aBaseline.otherFormat() + " store, whose products"
+                            + " this build cannot list, and the seed holds no product: publishing"
+                            + " it would replace them with none, so the store is unchanged."
+                            + remedy;
+        }
+        if (aBaseline.keys().isEmpty())
+        {
+            return null;
+        }
+        if (staged == 0)
+        {
+            return aTarget + " holds " + aBaseline.keys().size() + " products and the seed holds"
+                    + " none: publishing it would drop every one of them, so the store is"
+                    + " unchanged. The seed source offers no product, and the store's own cannot be"
+                    + " carried (they were corrected under another errata register, or"
+                    + " --seed-overwrite ignores them)." + remedy;
+        }
+        Set<String> dropped = new java.util.TreeSet<>(aBaseline.keys());
+        dropped.removeAll(productKeys(aStaged));
+        return dropped.isEmpty() ? null
+                : aTarget + " holds " + aBaseline.keys().size() + " products and the seed would"
+                        + " drop " + dropped.size() + " of them, " + dropped + ": the source does"
+                        + " not offer them and the store's own cannot be carried (they were"
+                        + " corrected under another errata register, --seed-overwrite ignores"
+                        + " them, or their fetch failed), so the store is unchanged." + remedy;
     }
 
 
     /**
      * Removes the staging files an earlier run left beside {@code aTarget} — interrupted (Ctrl-C,
      * kill), so its {@code finally} never ran. Only this surface's names for this target's store
-     * match; a file that cannot be removed is logged and left.
+     * match ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), and a
+     * match is removed only when it is a day old and its lock is free (RV-SEEDFIX M1): a live run
+     * holds its lock, and a concurrent run (a second CLI, a REST start on the same store) must
+     * never lose its baseline. A file that cannot be removed is logged and left.
      */
     private static void sweepStaleStaging(Path aTarget)
     {
-        String name = aTarget.getFileName().toString();
-        try (var siblings = Files.list(aTarget.getParent()))
+        Path dir = aTarget.getParent();
+        if (dir == null)
         {
-            siblings.filter(p ->
-            {
-                String sibling = p.getFileName().toString();
-                return sibling.startsWith(name)
-                        && STAGING_TAIL.matcher(sibling.substring(name.length())).matches();
-            }).forEach(CdiscValidate::deleteQuietly);
+            return;
+        }
+        String name = aTarget.getFileName().toString();
+        Pattern ours = Pattern.compile(Pattern.quote(name) + STAGING_TAIL);
+        java.nio.file.attribute.FileTime staleBefore = java.nio.file.attribute.FileTime
+                .from(java.time.Instant.now().minus(STAGING_STALE_AFTER));
+        List<Path> siblings;
+        try (var listing = Files.list(dir))
+        {
+            siblings = listing.toList();
         }
         catch (IOException | RuntimeException e)
         {
             LOGGER.log(System.Logger.Level.DEBUG, "stale staging files beside {0} not swept: {1}",
                     aTarget, e.getMessage());
+            return;
+        }
+        for (Path sibling : siblings)
+        {
+            Matcher match = ours.matcher(sibling.getFileName().toString());
+            if (match.matches() && olderThan(sibling, staleBefore) && !StagingLock.isHeld(dir
+                    .resolve(name + "." + match.group(1) + STAGING_SUFFIX + STAGING_LOCK_SUFFIX)))
+            {
+                deleteQuietly(sibling);
+            }
         }
     }
 
+
+    /** Whether {@code aFile} was last modified before {@code aTime}; unknown: not. */
+    private static boolean olderThan(Path aFile, java.nio.file.attribute.FileTime aTime)
+    {
+        try
+        {
+            return Files.getLastModifiedTime(aFile).compareTo(aTime) < 0;
+        }
+        catch (IOException | RuntimeException _)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * The lock a live run holds on {@code <staging>.lock} for its whole run (RV-SEEDFIX M1), so a
+     * concurrent run's sweep leaves its staging files alone. A file of its own, not the staging
+     * file: the baseline copy and the seeder's atomic write REPLACE the staging file (a lock does
+     * not follow the name), and on Windows a locked file can be neither read through another handle
+     * (the seeder's) nor moved (the publication). Where the file system has no locks the run goes
+     * on unlocked, and the sweep's age floor still keeps a live run's files.
+     */
+    private static final class StagingLock implements AutoCloseable
+    {
+
+        private final Path staging;
+
+        private final Path file;
+
+        private final java.nio.channels.FileChannel channel;
+
+        private StagingLock(Path aStaging, Path aFile, java.nio.channels.FileChannel aChannel)
+        {
+            staging = aStaging;
+            file = aFile;
+            channel = aChannel;
+        }
+
+
+        /** The staging file this lock guards. */
+        Path staging()
+        {
+            return staging;
+        }
+
+
+        /**
+         * Creates the staging file beside {@code aTarget} ({@code <store>.<digits>.staging}), then
+         * creates and locks its {@code <staging>.lock}.
+         */
+        static StagingLock create(Path aTarget) throws IOException
+        {
+            Path staging = Files.createTempFile(aTarget.toAbsolutePath().getParent(),
+                    aTarget.getFileName() + ".", STAGING_SUFFIX);
+            try
+            {
+                return hold(staging);
+            }
+            catch (IOException | RuntimeException e)
+            {
+                deleteQuietly(staging);
+                throw e;
+            }
+        }
+
+
+        /** Creates and locks {@code <aStaging>.lock}. */
+        private static StagingLock hold(Path aStaging) throws IOException
+        {
+            Path file = aStaging.resolveSibling(aStaging.getFileName() + STAGING_LOCK_SUFFIX);
+            java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
+                    java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+            try
+            {
+                if (channel.tryLock() == null)
+                {
+                    LOGGER.log(System.Logger.Level.DEBUG, "{0} is locked elsewhere", file);
+                }
+            }
+            catch (IOException | RuntimeException e)
+            {
+                LOGGER.log(System.Logger.Level.DEBUG, "{0} not locked: {1}", file, e.getMessage());
+            }
+            return new StagingLock(aStaging, file, channel);
+        }
+
+
+        /**
+         * Whether a run holds {@code aLock}: its lock cannot be taken. An absent file is not held;
+         * a file that cannot be probed counts as held (left, never swept). ⚠ Probing closes a
+         * channel on the file, which on POSIX releases this JVM's own lock on it: harmless across
+         * processes, which is what the probe is for.
+         */
+        static boolean isHeld(Path aLock)
+        {
+            try (java.nio.channels.FileChannel probe = java.nio.channels.FileChannel.open(aLock,
+                    java.nio.file.StandardOpenOption.WRITE);
+                    java.nio.channels.FileLock taken = probe.tryLock())
+            {
+                return taken == null;
+            }
+            catch (java.nio.file.NoSuchFileException _)
+            {
+                return false;
+            }
+            catch (IOException | RuntimeException _)
+            {
+                // OverlappingFileLockException: this JVM holds it; anything else: cannot tell
+                return true;
+            }
+        }
+
+
+        /** Releases the lock (closing the channel), then removes the file. */
+        @Override
+        public void close()
+        {
+            try
+            {
+                channel.close();
+            }
+            catch (IOException e)
+            {
+                LOGGER.log(System.Logger.Level.WARNING, "{0} could not be closed: {1}", file,
+                        e.getMessage());
+            }
+            deleteQuietly(file);
+        }
+    }
 
     /**
      * Deletes a file of this run's own making; a failure is logged, never thrown — it must not
@@ -3869,7 +4141,8 @@ public final class CdiscValidate
         String seedWorkDir;
 
         @Option(names = "--seed-overwrite",
-                description = "Overwrite cache entries that already exist (default: skip them).")
+                description = "Overwrite cache entries that already exist (default: skip them)."
+                        + " A seed that would drop a product the store holds is refused.")
         boolean seedOverwrite;
 
         @Option(names = "--seed-dry-run",

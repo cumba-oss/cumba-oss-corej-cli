@@ -649,8 +649,12 @@ class CdiscValidateSeedCacheTest
         throws Exception
     {
         Path store = root.resolve("metadata-cache.zip");
+        // corrected under this build's errata register: its products are carried, so the run
+        // with the folder drops none of them (RV-SEEDFIX M2 would refuse it otherwise)
         MetadataStoreFixtures.populatedWriter()
                 .codetables(CodetableFixtures.seeded(CodetableFolderReader.REVISION + 1))
+                .addProvenance(new net.cumba.cdisc.metadata.store.StoreProvenance("errata-register",
+                        net.cumba.cdisc.metadata.store.seed.StoreErrata.shippedDigest(), ""))
                 .write(store);
 
         Run refused = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
@@ -757,11 +761,14 @@ class CdiscValidateSeedCacheTest
     /**
      * C2-02 / F-cli-05, RULED 2026-09-08: <i>"If the seeding was not fully successful (partially is
      * also not fully successful) then fail."</i> A warning here means part of the source was
-     * excluded from the store — seeded, but not fully. The rest IS written, the run still fails,
-     * and the warning is on the operator's stream rather than buried in JUL.
+     * excluded from the store — seeded, but not fully. Onto a FRESH home (no store yet: nothing to
+     * lose) the rest IS written, the run still fails, and the warning is on the operator's stream
+     * rather than buried in JUL. Over an existing store a partial seed that drops a product is
+     * refused instead: {@link #aSeedThatWouldDropSomeProductsIsRefusedAndTheStoreKept}.
      */
     @Test
-    void aSeedThatWarnsFailsEvenThoughTheStoreWasWritten(@TempDir Path root) throws Exception
+    void aSeedThatWarnsOntoAFreshHomeFailsEvenThoughTheStoreWasWritten(@TempDir Path root)
+        throws Exception
     {
         Path pkl = pickleDir(root);
         addCtPackageWithAnInvalidId(pkl);
@@ -1102,27 +1109,184 @@ class CdiscValidateSeedCacheTest
 
 
     /**
-     * RV-CLI-SEED L2: a staging file an interrupted run left beside the store (Ctrl-C, kill — no
-     * {@code finally} runs) is swept by the next run.
+     * RV-CLI-SEED L2, RV-SEEDFIX M1: the staging files an interrupted run left beside the store
+     * (Ctrl-C, kill — no {@code finally} runs; a day old, their lock free) are swept by the next
+     * run. Another store's are not, also where that store's name only extends this one's
+     * ({@code metadata-cache.zip1}, in both the separator naming and the earlier one without); nor
+     * is a young file whose lock is free (the age floor).
      */
     @Test
     void aStaleStagingFileIsSweptByTheNextRun(@TempDir Path root) throws Exception
     {
         Path store = root.resolve("store").resolve("metadata-cache.zip");
         Path dir = Files.createDirectories(store.getParent());
-        Files.writeString(dir.resolve("metadata-cache.zip8123.staging"), "interrupted");
-        Files.writeString(dir.resolve("metadata-cache.zip8123.staging77.seeding"), "interrupted");
-        Path foreign = Files.writeString(dir.resolve("other.zip1.staging"), "not ours");
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"), "interrupted"));
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        List<Path> kept = List.of(
+                aged(Files.writeString(dir.resolve("other.zip1.staging"), "not ours")),
+                aged(Files.writeString(dir.resolve("metadata-cache.zip1.8123.staging"), "zip1's")),
+                aged(Files.writeString(dir.resolve("metadata-cache.zip18123.staging"), "zip1's")),
+                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"));
 
         Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
                 store.toString());
 
         assertEquals(0, run.exitCode(), run.err());
+        List<Path> expected = new java.util.ArrayList<>(kept);
+        expected.add(store);
         try (var listing = Files.list(dir))
         {
-            assertEquals(List.of(store, foreign), listing.sorted().toList(),
-                    "the stale staging files are gone, another store's are not");
+            assertEquals(expected.stream().sorted().toList(), listing.sorted().toList(),
+                    "the stale staging files are gone, another store's and a young one are not");
         }
+    }
+
+
+    /**
+     * RV-SEEDFIX M1: a live run's staging files — its lock held (here by this JVM, as a concurrent
+     * run in another process holds it) — survive another run's sweep, however old: the victim would
+     * otherwise seed without its baseline and publish a store that drops products.
+     */
+    @Test
+    void aLiveRunsStagingFilesSurviveAConcurrentSweep(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(store.getParent());
+        Path staging = aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"),
+                "a live run's baseline"));
+        Path seeding = aged(
+                Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
+        Path lockFile = dir.resolve("metadata-cache.zip.8123.staging.lock");
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(lockFile,
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE);
+                java.nio.channels.FileLock held = channel.lock())
+        {
+            assertTrue(held.isValid());
+            aged(lockFile);
+
+            Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                    store.toString());
+
+            assertEquals(0, run.exitCode(), run.err());
+            assertEquals("a live run's baseline", Files.readString(staging), run.err());
+            assertTrue(Files.exists(seeding), run.err());
+            assertTrue(Files.exists(lockFile), run.err());
+        }
+    }
+
+
+    /** Backdates {@code aFile} two days: older than the sweep's age floor. */
+    private static Path aged(Path aFile) throws IOException
+    {
+        Files.setLastModifiedTime(aFile, java.nio.file.attribute.FileTime
+                .from(java.time.Instant.now().minus(java.time.Duration.ofDays(2))));
+        return aFile;
+    }
+
+
+    /**
+     * RV-SEEDFIX M2 (coordinator ruling, precedent: the rule editor refuses an incomplete seed
+     * while a store is open): a seed that keeps SOME of the existing store's products, dropping the
+     * rest, is refused like one that drops every one — the source offers only part of what a store
+     * corrected under another errata register held (a partial pickle folder; a Library fetch that
+     * failed), or {@code --seed-overwrite} ignores the store's own. Exit 1, the message names the
+     * dropped products and the remedy, the store keeps its bytes, nothing is left beside it; a dry
+     * run reports the same refusal.
+     */
+    @Test
+    void aSeedThatWouldDropSomeProductsIsRefusedAndTheStoreKept(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Path both = Files.createDirectories(root.resolve("both"));
+        writeStandards(both, List.of("sdtmig/3-3", "sdtmig/3-4"));
+        writeCtPackage(both, "sdtmct-2024-09-27");
+        Run first = invoke("--seed-cache-from-dir", both.toString(), "-ca", store.toString());
+        assertEquals(0, first.exitCode(), first.err());
+        byte[] seeded = Files.readAllBytes(store);
+        relabelErrataRegister(store, OTHER_ERRATA);
+        byte[] before = Files.readAllBytes(store);
+        String partial = pickleDir(root).toString();
+
+        Run run = invoke("--seed-cache-from-dir", partial, "-ca", store.toString());
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
+                + " holds 2 products and the seed would drop 1 of them, [standards/sdtmig/3-3]"),
+                run.err());
+        assertTrue(run.err().contains("delete the store first to drop them deliberately"),
+                run.err());
+        assertFalse(run.err().contains(".staging"), run.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)), run.err());
+        assertOnlyTheStore(store);
+
+        Run dryRun = invoke("--seed-cache-from-dir", partial, "-ca", store.toString(),
+                "--seed-dry-run");
+        assertEquals(1, dryRun.exitCode(), dryRun.err());
+        assertTrue(dryRun.err().contains("the seed would drop 1 of them"), dryRun.err());
+
+        // This build's register: the products are carried, but --seed-overwrite ignores them.
+        Files.write(store, seeded);
+        Run overwrite = invoke("--seed-cache-from-dir", partial, "-ca", store.toString(),
+                "--seed-overwrite");
+        assertEquals(1, overwrite.exitCode(), overwrite.err());
+        assertTrue(overwrite.err().contains("[standards/sdtmig/3-3]"), overwrite.err());
+        assertTrue(java.util.Arrays.equals(seeded, Files.readAllBytes(store)), overwrite.err());
+        assertOnlyTheStore(store);
+
+        // ...and without it, the one the source does not offer is carried: published (the
+        // carry is a warning, so the exit code is 1 - but no refusal).
+        Run carried = invoke("--seed-cache-from-dir", partial, "-ca", store.toString());
+        assertFalse(carried.err().contains("Error:"), carried.err());
+        assertTrue(
+                carried.err().contains(
+                        "Metadata store seeded at " + store + ": seeded 1 products (1 carried)"),
+                carried.err());
+    }
+
+
+    /**
+     * RV-SEEDFIX L1: a store of another format holds products this build cannot list; a seed that
+     * holds none must not replace it — neither a NEWER store under {@code --seed-overwrite}'s
+     * deliberate downgrade, nor an OLDER one the engine re-acquires in full. With products the
+     * downgrade stays the explicit path
+     * ({@link #reseedingAnOldStoreExitsZeroAndANewerStoreIsRefusedUntilOverwrite}).
+     */
+    @Test
+    void aStoreOfAnotherFormatIsNotReplacedByASeedWithoutProducts(@TempDir Path root)
+        throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        assertEquals(0,
+                invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca", store.toString())
+                        .exitCode());
+        int current;
+        try (MetadataStore s = MetadataStore.open(store))
+        {
+            current = s.manifest().formatVersion();
+        }
+        Path ctOnly = Files.createDirectories(root.resolve("ct-only"));
+        writeCtPackage(ctOnly, "sdtmct-2024-12-20");
+
+        relabelFormatVersion(store, current + 1);
+        byte[] newer = Files.readAllBytes(store);
+        Run downgrade = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString(),
+                "--seed-overwrite");
+        assertEquals(1, downgrade.exitCode(), downgrade.err());
+        assertTrue(downgrade.err().contains(store + " is a format " + (current + 1)
+                + " store, whose products this build cannot list, and the seed holds no product"),
+                downgrade.err());
+        assertTrue(java.util.Arrays.equals(newer, Files.readAllBytes(store)), downgrade.err());
+        assertOnlyTheStore(store);
+
+        relabelFormatVersion(store, 1);
+        byte[] older = Files.readAllBytes(store);
+        Run upgrade = invoke("--seed-cache-from-dir", ctOnly.toString(), "-ca", store.toString());
+        assertEquals(1, upgrade.exitCode(), upgrade.err());
+        assertTrue(upgrade.err().contains(store + " is a format 1 store"), upgrade.err());
+        assertTrue(java.util.Arrays.equals(older, Files.readAllBytes(store)), upgrade.err());
+        assertOnlyTheStore(store);
     }
 
 
@@ -1179,6 +1343,25 @@ class CdiscValidateSeedCacheTest
         }
         Map<String, Object> standards = new LinkedHashMap<>();
         standards.put("standards/" + aKey, ig);
+        Files.write(aDir.resolve("standards_details.pkl"), new Pickler().dumps(standards));
+    }
+
+
+    /** A {@code standards_details.pkl} holding one class-less IG per key. */
+    private static void writeStandards(Path aDir, List<String> aKeys) throws IOException
+    {
+        Map<String, Object> standards = new LinkedHashMap<>();
+        for (String key : aKeys)
+        {
+            Map<String, Object> self = new LinkedHashMap<>();
+            self.put("href", "/mdr/" + key);
+            Map<String, Object> links = new LinkedHashMap<>();
+            links.put("self", self);
+            Map<String, Object> ig = new LinkedHashMap<>();
+            ig.put("_links", links);
+            ig.put("name", "SDTMIG");
+            standards.put("standards/" + key, ig);
+        }
         Files.write(aDir.resolve("standards_details.pkl"), new Pickler().dumps(standards));
     }
 
