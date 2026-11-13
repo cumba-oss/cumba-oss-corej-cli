@@ -7,9 +7,12 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -1601,7 +1604,9 @@ public final class CdiscValidate
                 }
             }
 
-            String verb = aArgs.seedDryRun ? "seeding (dry run)" : "seeded";
+            boolean nothingSeeded = yieldedNothing(report);
+            String verb = aArgs.seedDryRun ? "seeding (dry run)"
+                    : nothingSeeded ? "not written" : "seeded";
             LOGGER.log(System.Logger.Level.INFO, "Metadata store {0} at {1}: {2}", verb, target,
                     report.summary());
             // D3, the installDictionaries template: the summary, the misses and the warnings go
@@ -1629,8 +1634,6 @@ public final class CdiscValidate
             {
                 aErr.println("  " + line);
             }
-            boolean nothingSeeded = report.productsSeeded() + report.productsCarried() == 0
-                    && report.ctPackagesFetched() + report.ctPackagesCarried() == 0;
             if (nothingSeeded)
             {
                 aErr.println("Error: the seed source yielded no metadata, so " + target
@@ -1681,41 +1684,150 @@ public final class CdiscValidate
     }
 
     /**
-     * Runs a seeder, honouring {@code --seed-dry-run} — which the engine's seeders do not have: a
-     * dry run seeds a <b>temporary target</b> pre-loaded with a copy of the existing store (so the
-     * fetched/carried split reports exactly what a real run would do) and then discards it, leaving
-     * the real target untouched.
+     * Runs a seeder against a <b>staging</b> copy of the target and decides what reaches the real
+     * target. The engine's seeders always rebuild and replace their target; this surface has two
+     * reasons to keep that away from the real one:
+     * <ul>
+     * <li>{@code --seed-dry-run}, which the engine's seeders do not have: the run seeds a temporary
+     * file pre-loaded with a copy of the existing store (so the fetched/carried split reports
+     * exactly what a real run would do) and then discards it;</li>
+     * <li>a seed that {@linkplain #yieldedNothing yields no metadata} (F-cli-05): its diagnosis
+     * says the target "is unchanged", and it must be. Seeding the target directly wrote an empty
+     * store on a fresh home and, under {@code --seed-overwrite} (which ignores the existing store
+     * whole) or over a baseline whose products are not carried, REPLACED a filled store with an
+     * empty one.</li>
+     * </ul>
+     * A real run stages beside the target (so the publishing move is atomic, as the seeder's own),
+     * moves the staging file onto the target only when the seed yielded metadata, and removes the
+     * target's directory again when it created it for nothing. Its report names the real target.
      */
     private static StoreSeedReport runSeeder(StoreSeeding aSeeding, StoreSeedOptions aOptions,
             boolean aDryRun)
         throws IOException
     {
-        if (!aDryRun)
+        Path target = aOptions.target().toAbsolutePath();
+        Path parent = target.getParent();
+        if (parent == null)
         {
-            return aSeeding.seed(aOptions);
+            throw new IOException("store target has no parent directory: " + target);
         }
-        Path temp = Files.createTempFile("metadata-cache-dry-run", ".zip");
+        boolean parentExisted = Files.isDirectory(parent);
+        // A dry run stages outside the target's directory: it must not even create it.
+        Path staging = aDryRun ? Files.createTempFile("metadata-cache-dry-run", ".zip")
+                : Files.createTempFile(Files.createDirectories(parent),
+                        target.getFileName().toString(), ".staging");
+        boolean published = false;
         try
         {
-            if (Files.isRegularFile(aOptions.target()))
+            if (Files.isRegularFile(target))
             {
-                Files.copy(aOptions.target(), temp,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(target, staging, StandardCopyOption.REPLACE_EXISTING);
             }
             else
             {
                 // The seeder must see an ABSENT baseline, not an empty file it would warn about.
-                Files.delete(temp);
+                Files.delete(staging);
             }
-            // The codetables folder travels into the dry run too: it reads (and reports) the
-            // folder exactly as a real run would.
-            return aSeeding.seed(new StoreSeedOptions(temp, aOptions.refresh(),
-                    aOptions.fetchedAt(), aOptions.provenanceOverride(), aOptions.codetablesDir()));
+            // The codetables folder travels into the staged run too: it reads (and reports) the
+            // folder exactly as a direct run would.
+            StoreSeedReport report;
+            try
+            {
+                report = aSeeding.seed(
+                        new StoreSeedOptions(staging, aOptions.refresh(), aOptions.fetchedAt(),
+                                aOptions.provenanceOverride(), aOptions.codetablesDir()));
+            }
+            catch (IOException | RuntimeException e)
+            {
+                String message = e.getMessage();
+                if (aDryRun || message == null || !message.contains(staging.toString()))
+                {
+                    throw e;
+                }
+                throw naming(e, message.replace(staging.toString(), aOptions.target().toString()));
+            }
+            if (aDryRun)
+            {
+                return report;
+            }
+            if (!yieldedNothing(report))
+            {
+                publish(staging, target);
+                published = true;
+            }
+            return retarget(report, aOptions.target());
         }
         finally
         {
-            Files.deleteIfExists(temp);
+            Files.deleteIfExists(staging);
+            if (!published && !parentExisted)
+            {
+                try
+                {
+                    Files.deleteIfExists(parent);
+                }
+                catch (DirectoryNotEmptyException _)
+                {
+                    // Someone else wrote there meanwhile: theirs, so it stays.
+                    LOGGER.log(System.Logger.Level.DEBUG, "{0} is not empty - kept", parent);
+                }
+            }
         }
+    }
+
+
+    /**
+     * Whether a seed report carries no metadata at all — no product and no CT package, seeded or
+     * carried. Seed supplements and codetables do not count: they complete a store, they are not
+     * one (F-cli-05).
+     */
+    static boolean yieldedNothing(StoreSeedReport aReport)
+    {
+        return aReport.productsSeeded() + aReport.productsCarried() == 0
+                && aReport.ctPackagesFetched() + aReport.ctPackagesCarried() == 0;
+    }
+
+
+    /**
+     * A refusal of the staged seed as the operator must read it: the seeder names the file it was
+     * given, the staging file, which the operator never named and which is gone once the run ends.
+     * The message names the real target instead; the cause stays, so the surface's remedy
+     * ({@link #seedRefusalRemedy}) still recognises the refusal, and the original is kept as a
+     * suppressed exception.
+     */
+    private static IOException naming(Exception aFailure, String aMessage)
+    {
+        IOException renamed = new IOException(aMessage, aFailure.getCause());
+        renamed.addSuppressed(aFailure);
+        return renamed;
+    }
+
+
+    /** Replaces the target with the staged store: atomically where the file system can. */
+    private static void publish(Path aStaging, Path aTarget) throws IOException
+    {
+        try
+        {
+            Files.move(aStaging, aTarget, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        }
+        catch (AtomicMoveNotSupportedException _)
+        {
+            Files.move(aStaging, aTarget, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+
+    /** The report as the seeder would have written it for the real target, not the staging file. */
+    private static StoreSeedReport retarget(StoreSeedReport aReport, Path aTarget)
+    {
+        return new StoreSeedReport(aReport.productsSeeded(), aReport.productsCarried(),
+                aReport.ctPackagesFetched(), aReport.ctPackagesCarried(),
+                aReport.ctPackagesMissed(), aReport.warnings(), aReport.sourceRef(), aTarget,
+                aReport.storeBytes(), aReport.normalisations(), aReport.errataApplied(),
+                aReport.errataStale(), aReport.errataUnreached(), aReport.errataNotApplicable(),
+                aReport.footnoteLabels(), aReport.supplemented(), aReport.supplementSkipped(),
+                aReport.supplementReplaced(), aReport.codetableLines());
     }
 
 

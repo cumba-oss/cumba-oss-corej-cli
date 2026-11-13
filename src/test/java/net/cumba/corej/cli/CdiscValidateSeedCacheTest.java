@@ -504,13 +504,72 @@ class CdiscValidateSeedCacheTest
     void aSeedThatYieldsNothingFailsAndSaysWhy(@TempDir Path root) throws Exception
     {
         Path empty = Files.createDirectories(root.resolve("no-pickles"));
-        Path store = root.resolve("metadata-cache.zip");
+        // A fresh home: the store's directory does not exist yet.
+        Path store = root.resolve("fresh-home").resolve("metadata-cache.zip");
 
         Run run = invoke("--seed-cache-from-dir", empty.toString(), "-ca", store.toString());
 
         assertEquals(1, run.exitCode(), run.err());
         assertTrue(run.err().contains("Error: the seed source yielded no metadata"), run.err());
         assertTrue(run.err().contains(store.toAbsolutePath().toString()), run.err());
+        // The diagnosis says the target "is unchanged": it must be (PACK N N3 follow-up — the
+        // seeder used to write an empty ~13 KB store there, and leave its directory behind).
+        assertFalse(Files.exists(store), "an empty seed must not create a store: " + run.err());
+        assertFalse(Files.exists(store.getParent()),
+                "an empty seed must not leave the store's directory behind");
+    }
+
+
+    /**
+     * The data-loss arm of the empty-seed contract: {@code --seed-overwrite} ignores the existing
+     * store whole, so a seed from a folder that yields nothing used to REPLACE a filled store with
+     * an empty one while saying the store "is unchanged". The target keeps its bytes, and no
+     * staging file is left beside it.
+     */
+    @Test
+    void anEmptyOverwritingSeedLeavesTheExistingStoreUntouched(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("store").resolve("metadata-cache.zip");
+        Run first = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+        assertEquals(0, first.exitCode(), first.err());
+        byte[] before = Files.readAllBytes(store);
+        Path empty = Files.createDirectories(root.resolve("no-pickles"));
+
+        Run run = invoke("--seed-cache-from-dir", empty.toString(), "-ca", store.toString(),
+                "--seed-overwrite");
+
+        assertEquals(1, run.exitCode(), run.err());
+        assertTrue(run.err().contains("Error: the seed source yielded no metadata"), run.err());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
+                "the existing store must keep its bytes: " + run.err());
+        try (var listing = Files.list(store.getParent()))
+        {
+            assertEquals(List.of(store), listing.toList(), "no staging file may be left behind");
+        }
+    }
+
+
+    /**
+     * A seed that yields metadata publishes it at the target — through a staging file beside it
+     * that is moved into place — and the operator's summary names the target, never the staging
+     * file.
+     */
+    @Test
+    void aSeedThatYieldsMetadataIsPublishedAtTheTarget(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("fresh-home").resolve("metadata-cache.zip");
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        assertTrue(Files.isRegularFile(store), run.err());
+        assertTrue(run.err().contains("-> " + store.toAbsolutePath() + " ("), run.err());
+        try (var listing = Files.list(store.getParent()))
+        {
+            assertEquals(List.of(store), listing.toList(), "no staging file may be left behind");
+        }
     }
 
 
