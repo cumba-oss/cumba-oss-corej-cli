@@ -66,10 +66,11 @@ class CdiscValidateRemoteTest
     /** The {@code GET /api/info} status the stub answers. */
     private volatile int infoStatus = 200;
 
-    /** The {@code GET /api/info} body the stub serves: by default all five capabilities. */
+    /** The {@code GET /api/info} body the stub serves: by default all six capabilities. */
     private volatile String infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\","
             + "\"capabilities\":[\"collectedDates.monthNames\",\"collectedDates.layouts\","
-            + "\"collectedDates.unknownTokens\",\"datasetDomains\",\"cdashScenarios\"]}";
+            + "\"collectedDates.unknownTokens\",\"datasetDomains\",\"cdashScenarios\","
+            + "\"ctPackages\"]}";
 
     /** How many {@code GET /api/info} requests the stub answered. */
     private final AtomicInteger infoRequests = new AtomicInteger();
@@ -756,16 +757,43 @@ class CdiscValidateRemoteTest
     }
 
 
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS1c (C10): {@code -ct} is no longer dropped with a
+     * note — it is forwarded as {@code ctPackages}, the list as given, after one
+     * {@code GET /api/info} that states the capability; the note names only {@code -ca}. A server
+     * that does not state {@code ctPackages} (it would run the define's or the Trial Summary's CT
+     * instead) is refused before any upload, naming {@code -ct}.
+     */
     @Test
-    void controlledTerminologyAndCacheNoteWritten(@TempDir Path tmp) throws Exception
+    void controlledTerminologyIsForwardedAsCtPackages(@TempDir Path tmp) throws Exception
     {
         Path data = studyDir(tmp, "dm.csv");
 
         RunResult res = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ct",
-                "sdtmct-2024", "-o", tmp.resolve("o.json").toString());
+                "sdtmct-2024-03-29", "-ct", "adamct-2024-03-29", "-o",
+                tmp.resolve("o.json").toString());
 
-        assertEquals(0, res.code());
-        assertTrue(res.err().contains("-ct / -ca are server-side configuration"), res.err());
+        assertEquals(0, res.code(), res.err());
+        assertTrue(
+                startBody.get()
+                        .contains("\"ctPackages\":[\"sdtmct-2024-03-29\",\"adamct-2024-03-29\"]"),
+                startBody.get());
+        assertEquals(1, infoRequests.get(), "a -ct run asks /api/info once");
+        assertFalse(res.err().contains("-ct"), res.err());
+        assertFalse(res.err().contains("server-side configuration"), res.err());
+
+        infoBody = "{\"service\":\"corej-rest\",\"version\":\"0.6.0\",\"capabilities\":"
+                + "[\"collectedDates.monthNames\",\"collectedDates.layouts\","
+                + "\"collectedDates.unknownTokens\",\"datasetDomains\",\"cdashScenarios\"]}";
+        startBody.set(null);
+        RunResult lacking = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ct",
+                "sdtmct-2024-03-29", "-o", tmp.resolve("o2.json").toString());
+        assertEquals(2, lacking.code(), lacking.err());
+        assertTrue(
+                lacking.err().contains(
+                        "does not take -ct (ctPackages); run locally or upgrade" + " the server."),
+                lacking.err());
+        assertNull(startBody.get(), "a refused run must start no check");
     }
 
 
@@ -1194,22 +1222,25 @@ class CdiscValidateRemoteTest
 
 
     /**
-     * The {@code -ct / -ca} note needs one of the two: none without, and {@code -ca} alone trips
-     * it.
+     * The {@code -ca} note ({@code -ct} is forwarded since RS1c): none without {@code -ca}, and
+     * {@code -ca} trips it, naming only {@code -ca}.
      */
     @Test
-    void theCtCaNoteAppearsForCaAlone_andNotWithoutEither(@TempDir Path tmp) throws Exception
+    void theCaNoteAppearsForCa_andNotWithout(@TempDir Path tmp) throws Exception
     {
         Path data = studyDir(tmp, "dm.csv");
         RunResult plain = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-o",
                 tmp.resolve("plain.json").toString());
         assertEquals(0, plain.code(), plain.err());
-        assertFalse(plain.err().contains("-ct / -ca are server-side configuration"), plain.err());
+        assertFalse(plain.err().contains("server-side configuration in --remote mode and is"),
+                plain.err());
 
         RunResult caOnly = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ca",
                 tmp.resolve("store.zip").toString(), "-o", tmp.resolve("ca.json").toString());
         assertEquals(0, caOnly.code(), caOnly.err());
-        assertTrue(caOnly.err().contains("-ct / -ca are server-side configuration"), caOnly.err());
+        assertTrue(caOnly.err().contains("Note: -ca is server-side configuration in --remote mode"
+                + " and is ignored by the client."), caOnly.err());
+        assertFalse(caOnly.err().contains("-ct"), caOnly.err());
     }
 
 

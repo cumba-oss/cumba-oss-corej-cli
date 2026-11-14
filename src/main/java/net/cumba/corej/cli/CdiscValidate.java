@@ -826,10 +826,13 @@ public final class CdiscValidate
                     + "(use local mode for the Excel report).");
             return 2;
         }
-        if (!args.controlledTerminologyPackages.isEmpty() || args.cache != null)
+        // PLAN-feature-rest-report-surface RS1c (call C10): -ct is forwarded as the request's
+        // ctPackages (buildRemoteRequest), after the server's /api/info has said it reads it
+        // (declaredCapabilities); only the store (-ca) stays the server's own configuration
+        if (args.cache != null)
         {
-            err.println("Note: -ct / -ca are server-side configuration in --remote mode and are "
-                    + "ignored by the client.");
+            err.println("Note: -ca is server-side configuration in --remote mode and is ignored "
+                    + "by the client.");
         }
         // -rd is translated into a COMPLEMENT datasetFilter (see planReferenceData). Resolved
         // before the session is created so a bad -rd aborts without uploading anything.
@@ -1439,6 +1442,12 @@ public final class CdiscValidate
         {
             req.put("cdashScenarios", new ArrayList<>(args.cdashScenarios));
         }
+        if (!args.controlledTerminologyPackages.isEmpty())
+        {
+            // RS1c (C10): the -ct list as given, order kept - the server's run then uses exactly
+            // these, as the local run does (its request check refuses an id its store lacks)
+            req.put("ctPackages", new ArrayList<>(args.controlledTerminologyPackages));
+        }
         return req;
     }
 
@@ -1474,6 +1483,12 @@ public final class CdiscValidate
         if (!args.cdashScenarios.isEmpty())
         {
             needed.put("--cdash-scenario", "cdashScenarios");
+        }
+        if (!args.controlledTerminologyPackages.isEmpty())
+        {
+            // RS1c (C10): a server without the field would run the define's or the Trial
+            // Summary's CT instead, silently - refused before any upload like every declaration
+            needed.put("-ct", "ctPackages");
         }
         return needed;
     }

@@ -163,12 +163,15 @@ class CdiscValidateHelpersTest
         a.dateLayouts = new ArrayList<>(List.of("DD.MM.YYYY"));
         a.dateMonthNames = new ArrayList<>(
                 List.of("ENE,FEB,MAR,ABR,MAY,JUN,JUL,AGO,SEP,OCT,NOV,DIC"));
+        a.controlledTerminologyPackages = new ArrayList<>(List.of("sdtmct-2024-03-29"));
         Map<String, String> expected = new LinkedHashMap<>();
         expected.put("--date-month-names", "collectedDates.monthNames");
         expected.put("--date-layout", "collectedDates.layouts");
         expected.put("--date-unknown-token", "collectedDates.unknownTokens");
         expected.put("--dataset-domain", "datasetDomains");
         expected.put("--cdash-scenario", "cdashScenarios");
+        // PLAN-feature-rest-report-surface RS1c (C10): -ct needs the server's ctPackages
+        expected.put("-ct", "ctPackages");
         Map<String, String> needed = CdiscValidate.declaredCapabilities(a);
         assertEquals(expected, needed);
         assertEquals(List.copyOf(expected.keySet()), List.copyOf(needed.keySet()));
@@ -257,6 +260,27 @@ class CdiscValidateHelpersTest
         assertEquals(List.of("CORE-9"), req.get("excludeRules"));
         // datasetFilter is materialised as an ArrayList copy of the set, order-preserved.
         assertEquals(List.of("DM", "VS"), req.get("datasetFilter"));
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS1c (C10): {@code -ct} travels as the request's
+     * {@code ctPackages}, the list as given, order kept; without {@code -ct} no key is sent (the
+     * request stays what it was) and no capability is needed (no probe).
+     */
+    @Test
+    void buildRemoteRequest_ctPackagesCarriesTheCtListInOrder() throws Exception
+    {
+        CdiscValidate.Args a = new CdiscValidate.Args();
+        a.ruleThreads = 1;
+        assertFalse(buildRemoteRequest(a, null, List.of()).containsKey("ctPackages"));
+        assertFalse(CdiscValidate.declaredCapabilities(a).containsKey("-ct"));
+
+        a.controlledTerminologyPackages = new ArrayList<>(
+                List.of("sdtmct-2024-03-29", "adamct-2024-03-29"));
+        assertEquals(List.of("sdtmct-2024-03-29", "adamct-2024-03-29"),
+                buildRemoteRequest(a, null, List.of()).get("ctPackages"));
+        assertEquals(Map.of("-ct", "ctPackages"), CdiscValidate.declaredCapabilities(a));
     }
 
 
