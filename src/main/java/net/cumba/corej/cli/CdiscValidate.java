@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -826,6 +827,15 @@ public final class CdiscValidate
                     + "(use local mode for the Excel report).");
             return 2;
         }
+        // RV-O13-M-A L2: the server refuses a blank or repeated ctPackages id with a 400 - but
+        // only after every upload; refused here, before any request (a local run keeps
+        // accepting a repeat: the engine reads the list as a set)
+        String ctRefusal = remoteCtRefusal(args.controlledTerminologyPackages);
+        if (ctRefusal != null)
+        {
+            err.println("Error: " + ctRefusal);
+            return 2;
+        }
         // PLAN-feature-rest-report-surface RS1c (call C10): -ct is forwarded as the request's
         // ctPackages (buildRemoteRequest), after the server's /api/info has said it reads it
         // (declaredCapabilities); only the store (-ca) stays the server's own configuration
@@ -1449,6 +1459,38 @@ public final class CdiscValidate
             req.put("ctPackages", new ArrayList<>(args.controlledTerminologyPackages));
         }
         return req;
+    }
+
+
+    /**
+     * Why a {@code --remote} run must not send its {@code -ct} list, or {@code null} when it may
+     * (RV-O13-M-A L2): the list travels as the request's {@code ctPackages}, as given, and the
+     * server refuses a blank id or an id named twice with a 400 — after the session's uploads. A
+     * local run is not checked here: its engine reads the list as a set.
+     *
+     * @param aIds
+     *            the {@code -ct} ids, in order
+     * @return the refusal, naming the flag and the id, or {@code null}
+     */
+    static @Nullable String remoteCtRefusal(List<String> aIds)
+    {
+        Set<String> seen = new HashSet<>();
+        for (String id : aIds)
+        {
+            if (id.isBlank())
+            {
+                return "-ct / --controlled-terminology-package was given a blank package id; in "
+                        + "--remote mode the list is sent to the server as given. Name each "
+                        + "package, e.g. -ct sdtmct-2024-03-29.";
+            }
+            if (!seen.add(id))
+            {
+                return "-ct names '" + id + "' twice; in --remote mode the list is sent to the "
+                        + "server as given, and it refuses a repeated package. Give each package "
+                        + "once.";
+            }
+        }
+        return null;
     }
 
 

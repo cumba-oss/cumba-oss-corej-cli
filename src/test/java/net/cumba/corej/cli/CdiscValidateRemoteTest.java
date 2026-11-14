@@ -798,6 +798,32 @@ class CdiscValidateRemoteTest
 
 
     /**
+     * RV-O13-M-A L2: a repeated or blank {@code -ct} is refused in {@code --remote} mode before any
+     * request — the server would refuse the request's {@code ctPackages} with a 400, but only after
+     * the session's uploads. The refusal names the flag and the id.
+     */
+    @Test
+    void aRepeatedOrBlankCtIsRefusedBeforeAnyRequest(@TempDir Path tmp) throws Exception
+    {
+        Path data = studyDir(tmp, "dm.csv");
+
+        RunResult twice = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ct",
+                "sdtmct-2024-03-29", "-ct", "adamct-2024-03-29", "-ct", "sdtmct-2024-03-29", "-o",
+                tmp.resolve("o.json").toString());
+        assertEquals(2, twice.code(), twice.err());
+        assertTrue(twice.err().contains("-ct names 'sdtmct-2024-03-29' twice"), twice.err());
+
+        RunResult blank = runCapturingErr("--remote", baseUrl(), "-d", data.toString(), "-ct",
+                "sdtmct-2024-03-29", "-ct", " ", "-o", tmp.resolve("o2.json").toString());
+        assertEquals(2, blank.code(), blank.err());
+        assertTrue(blank.err().contains("was given a blank package id"), blank.err());
+
+        assertEquals(0, requests.get(), "a refused -ct must send nothing: " + requestLog);
+        assertNull(startBody.get(), "a refused run must start no check");
+    }
+
+
+    /**
      * Fix #217. The old assertion pinned {@code "-rd / --reference-data is not supported"}; it is
      * <b>inverted</b> here rather than reworded, because any rewording that kept "is not supported"
      * would still have passed. {@code -rd} is now translated into a complement
