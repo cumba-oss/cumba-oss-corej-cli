@@ -1011,7 +1011,8 @@ class CdiscValidateSeedCacheTest
 
         assertEquals(1, run.exitCode(), run.err());
         assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
-                + " holds 1 products and the seed holds none"), run.err());
+                + " holds 1 product and the seed holds none: publishing it would drop that product,"),
+                run.err());
         assertFalse(run.err().contains(".staging"), run.err());
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
                 "the existing store must keep its bytes: " + run.err());
@@ -1023,7 +1024,8 @@ class CdiscValidateSeedCacheTest
                 "--seed-overwrite");
 
         assertEquals(1, overwrite.exitCode(), overwrite.err());
-        assertTrue(overwrite.err().contains("holds 1 products and the seed holds none"),
+        assertTrue(overwrite.err().contains(
+                "holds 1 product and the seed holds none: publishing it would drop that product,"),
                 overwrite.err());
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
                 "the existing store must keep its bytes: " + overwrite.err());
@@ -1260,8 +1262,8 @@ class CdiscValidateSeedCacheTest
 
         assertEquals(1, run.exitCode(), run.err());
         assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
-                + " holds 2 products and the seed would drop 1 of them, [standards/sdtmig/3-3]"),
-                run.err());
+                + " holds 2 products and the seed would drop 1 of them, [standards/sdtmig/3-3]: the"
+                + " source does not offer it"), run.err());
         assertTrue(run.err().contains("so the store is unchanged. Pass --seed-force to publish it"
                 + " anyway (the products are dropped), or seed from a source that offers them"),
                 run.err());

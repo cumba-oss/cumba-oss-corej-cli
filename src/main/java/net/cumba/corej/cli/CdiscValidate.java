@@ -2175,22 +2175,36 @@ public final class CdiscValidate
         {
             return null;
         }
+        int held = aBaseline.keys().size();
+        boolean one = held == 1;
         if (staged == 0)
         {
-            return aTarget + " holds " + aBaseline.keys().size() + " products and the seed holds"
-                    + " none: publishing it would drop every one of them, so the store is"
-                    + " unchanged. The seed source offers no product, and the store's own cannot be"
-                    + " carried (they were corrected under another errata register, or"
-                    + " --seed-overwrite ignores them)." + remedy;
+            return aTarget + " holds " + products(held) + " and the seed holds none: publishing it"
+                    + " would drop " + (one ? "that product" : "every one of them") + ", so the"
+                    + " store is unchanged. The seed source offers no product, and the store's own"
+                    + " cannot be carried (" + (one ? "it was" : "they were") + " corrected under"
+                    + " another errata register, or --seed-overwrite ignores "
+                    + (one ? "it" : "them") + ")." + remedy;
         }
         Set<String> dropped = new java.util.TreeSet<>(aBaseline.keys());
         dropped.removeAll(productKeys(aStaged));
+        boolean oneDropped = dropped.size() == 1;
         return dropped.isEmpty() ? null
-                : aTarget + " holds " + aBaseline.keys().size() + " products and the seed would"
-                        + " drop " + dropped.size() + " of them, " + dropped + ": the source does"
-                        + " not offer them and the store's own cannot be carried (they were"
-                        + " corrected under another errata register, --seed-overwrite ignores"
-                        + " them, or their fetch failed), so the store is unchanged." + remedy;
+                : aTarget + " holds " + products(held) + " and the seed would drop "
+                        + (one ? "it" : dropped.size() + " of them") + ", " + dropped
+                        + ": the source does not offer " + (oneDropped ? "it" : "them")
+                        + " and the store's own cannot be carried ("
+                        + (oneDropped ? "it was" : "they were") + " corrected under another"
+                        + " errata register, --seed-overwrite ignores "
+                        + (oneDropped ? "it" : "them") + ", or " + (oneDropped ? "its" : "their")
+                        + " fetch failed), so the store" + " is unchanged." + remedy;
+    }
+
+
+    /** A count of products in words: "1 product", "2 products" (O21 L7 at a count of 1). */
+    private static String products(int aCount)
+    {
+        return aCount + (aCount == 1 ? " product" : " products");
     }
 
 
