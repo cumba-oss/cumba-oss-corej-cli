@@ -2160,16 +2160,13 @@ public final class CdiscValidate
         throws IOException
     {
         int staged = aReport.productsSeeded() + aReport.productsCarried();
-        String remedy = " Pass --seed-force to publish it anyway (the products are dropped), or"
-                + " seed from a source that offers them (a complete pickle folder or archive, or"
-                + " the CDISC Library once every fetch succeeds).";
         if (aBaseline.newerFormat().isPresent())
         {
             return staged > 0 ? null
                     : aTarget + " is a format " + aBaseline.newerFormat().getAsInt() + " store,"
                             + " whose products this build cannot list, and the seed holds no"
                             + " product: publishing it would replace them with none, so the store"
-                            + " is unchanged." + remedy;
+                            + " is unchanged." + remedy(false);
         }
         if (aBaseline.keys().isEmpty())
         {
@@ -2184,7 +2181,7 @@ public final class CdiscValidate
                     + " store is unchanged. The seed source offers no product, and the store's own"
                     + " cannot be carried (" + (one ? "it was" : "they were") + " corrected under"
                     + " another errata register, or --seed-overwrite ignores "
-                    + (one ? "it" : "them") + ")." + remedy;
+                    + (one ? "it" : "them") + ")." + remedy(one);
         }
         Set<String> dropped = new java.util.TreeSet<>(aBaseline.keys());
         dropped.removeAll(productKeys(aStaged));
@@ -2197,7 +2194,20 @@ public final class CdiscValidate
                         + (oneDropped ? "it was" : "they were") + " corrected under another"
                         + " errata register, --seed-overwrite ignores "
                         + (oneDropped ? "it" : "them") + ", or " + (oneDropped ? "its" : "their")
-                        + " fetch failed), so the store" + " is unchanged." + remedy;
+                        + " fetch failed), so the store" + " is unchanged." + remedy(oneDropped);
+    }
+
+
+    /**
+     * The refusal's remedy, {@code --seed-force} (SL-C12), in the singular when exactly one product
+     * would be dropped (final review R1 L1, after O21 L7).
+     */
+    private static String remedy(boolean aOne)
+    {
+        return " Pass --seed-force to publish it anyway (the "
+                + (aOne ? "product is" : "products are") + " dropped), or seed from a source that"
+                + " offers " + (aOne ? "it" : "them") + " (a complete pickle folder or archive, or"
+                + " the CDISC Library once every fetch succeeds).";
     }
 
 

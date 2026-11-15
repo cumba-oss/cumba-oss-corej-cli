@@ -1013,6 +1013,9 @@ class CdiscValidateSeedCacheTest
         assertTrue(run.err().contains("Error: metadata store seeding failed: " + store
                 + " holds 1 product and the seed holds none: publishing it would drop that product,"),
                 run.err());
+        // final review R1 L1: the remedy is singular at one product too
+        assertTrue(run.err().contains("Pass --seed-force to publish it anyway (the product is"
+                + " dropped), or seed from a source that offers it ("), run.err());
         assertFalse(run.err().contains(".staging"), run.err());
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(store)),
                 "the existing store must keep its bytes: " + run.err());
@@ -1265,7 +1268,7 @@ class CdiscValidateSeedCacheTest
                 + " holds 2 products and the seed would drop 1 of them, [standards/sdtmig/3-3]: the"
                 + " source does not offer it"), run.err());
         assertTrue(run.err().contains("so the store is unchanged. Pass --seed-force to publish it"
-                + " anyway (the products are dropped), or seed from a source that offers them"),
+                + " anyway (the product is dropped), or seed from a source that offers it ("),
                 run.err());
         assertFalse(run.err().contains("delete the store first"), run.err());
         assertFalse(run.err().contains(".staging"), run.err());
