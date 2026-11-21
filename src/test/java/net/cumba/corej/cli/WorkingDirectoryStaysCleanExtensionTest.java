@@ -128,4 +128,19 @@ class WorkingDirectoryStaysCleanExtensionTest
                         Set.of(".json", ".v2.json", ".xlsx", ".xls", ".define.json", ".runtime.csv",
                                 ".runtime-datasets.csv", ".gitignore", ".mvn", "x.runtime.csv")));
     }
+
+
+    /**
+     * A blank stem ({@code -o "  "} with its refusal lifted by a mutant) leaves the same names
+     * behind its spaces, as the 2026-11-21 pitest run did in the checkout; a name with a real stem
+     * is not one of them, nor a suffix the CLI never writes.
+     */
+    @Test
+    void theOutputsOfABlankStemAreRecognised()
+    {
+        assertEquals(List.of("  .json", "  .runtime-datasets.csv", "  .runtime.csv", " .v2.json"),
+                WorkingDirectoryStaysCleanExtension.generatedByTheCli(
+                        Set.of("  .json", "  .runtime.csv", "  .runtime-datasets.csv", " .v2.json",
+                                "  x.json", "  .gitignore")));
+    }
 }
