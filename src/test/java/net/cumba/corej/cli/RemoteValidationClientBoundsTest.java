@@ -163,6 +163,35 @@ class RemoteValidationClientBoundsTest
     }
 
 
+    /**
+     * CL-P27c LOW-1: when the request's own bound is shorter than the connect bound, it is the one
+     * that fires while connecting; the message names it and its property, not the connect bound.
+     */
+    @Test
+    void aConnectExpiryNamesTheShorterBoundAndItsProperty()
+    {
+        HttpRequest r = HttpRequest
+                .newBuilder(URI.create("http://u:s3cret@host.example:8080/api/sessions")).GET()
+                .build();
+        String requestFired = RemoteValidationClient
+                .connectTimedOut(r, Duration.ofSeconds(10), Duration.ofSeconds(3)).getMessage();
+        assertEquals(
+                "No connection to http://host.example:8080/api/sessions within 3000 ms"
+                        + " (raise -D" + RemoteConfig.PROP_REQUEST_TIMEOUT + " to wait longer)",
+                requestFired);
+        String connectFired = RemoteValidationClient
+                .connectTimedOut(r, Duration.ofSeconds(10), Duration.ofSeconds(60)).getMessage();
+        assertEquals(
+                "No connection to http://host.example:8080/api/sessions within 10000 ms"
+                        + " (raise -D" + RemoteConfig.PROP_CONNECT_TIMEOUT + " to wait longer)",
+                connectFired);
+        String tie = RemoteValidationClient
+                .connectTimedOut(r, Duration.ofSeconds(10), Duration.ofSeconds(10)).getMessage();
+        assertTrue(tie.contains("within 10000 ms (raise -D" + RemoteConfig.PROP_CONNECT_TIMEOUT),
+                tie);
+    }
+
+
     @Test
     void aReportWhoseBodyStallsFailsWithinTheBodyStallNamingTheUrl()
     {

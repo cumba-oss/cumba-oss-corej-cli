@@ -272,11 +272,7 @@ final class RemoteValidationClient
         }
         catch (HttpConnectTimeoutException e)
         {
-            throw timedOut(new HttpConnectTimeoutException(
-                    "No connection to " + StallBoundedInputStream.shown(request.uri()) + " within "
-                            + timeouts.connect().toMillis() + " ms (raise -D"
-                            + RemoteConfig.PROP_CONNECT_TIMEOUT + " to wait longer)"),
-                    e);
+            throw timedOut(connectTimedOut(request, timeouts.connect(), aTimeout), e);
         }
         catch (HttpTimeoutException e)
         {
@@ -306,6 +302,26 @@ final class RemoteValidationClient
                 + StallBoundedInputStream.shown(aRequest.uri()) + " within " + aTimeout.toMillis()
                 + " ms (raise -D" + RemoteConfig.PROP_REQUEST_TIMEOUT + " to wait longer)"
                 + (mayComplete ? "; the server may still complete this request" : ""));
+    }
+
+
+    /**
+     * The expiry of a request while its connection was still being opened. The JDK reports it as an
+     * {@link HttpConnectTimeoutException} whichever bound fired first: the client's connect bound
+     * or the request's own bound, when that is the shorter one. The message names the bound that
+     * fired - the smaller of the two - and the property that governs it (connect on a tie; CL-P27c
+     * LOW-1). Package-private for tests.
+     */
+    static HttpConnectTimeoutException connectTimedOut(HttpRequest aRequest, Duration aConnect,
+            Duration aRequestBound)
+    {
+        boolean requestFired = aRequestBound.compareTo(aConnect) < 0;
+        Duration fired = requestFired ? aRequestBound : aConnect;
+        String property = requestFired ? RemoteConfig.PROP_REQUEST_TIMEOUT
+                : RemoteConfig.PROP_CONNECT_TIMEOUT;
+        return new HttpConnectTimeoutException(
+                "No connection to " + StallBoundedInputStream.shown(aRequest.uri()) + " within "
+                        + fired.toMillis() + " ms (raise -D" + property + " to wait longer)");
     }
 
 

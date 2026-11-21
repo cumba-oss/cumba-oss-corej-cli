@@ -149,12 +149,14 @@ final class RemoteConfig
         }
         Timeouts d = Timeouts.DEFAULTS;
         // the bounds are read only for a remote run: a bad remote-only property must not break a
-        // local run that never uses it (RV-P27c L1)
-        Timeouts timeouts = url == null ? d
+        // local run that never uses it (RV-P27c L1); remote means what isRemote() tests, a URL
+        // that survives normalise - a URL of slashes only is a local run (CL-P27c NIT-1)
+        String baseUrl = normalise(url);
+        Timeouts timeouts = baseUrl == null ? d
                 : new Timeouts(seconds(PROP_CONNECT_TIMEOUT, d.connect()),
                         seconds(PROP_REQUEST_TIMEOUT, d.request()),
                         seconds(PROP_BODY_STALL, d.bodyStall()), d.minUploadRate());
-        return new RemoteConfig(normalise(url), auth, timeouts);
+        return new RemoteConfig(baseUrl, auth, timeouts);
     }
 
 

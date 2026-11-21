@@ -393,7 +393,9 @@ The body bound is per read: a report that keeps arriving is never cut, however l
 check itself is not bounded — the poll repeats until the run ends. An expired bound names the URL,
 the bound in milliseconds and the property to raise; for the three POSTs (create the session,
 upload a file, start the check) it adds *"the server may still complete this request"* — the CLI
-stopped waiting, nothing told the server. A property that is not a positive whole number is a usage
+stopped waiting, nothing told the server. A request whose own bound is shorter than the connect
+bound and runs out while the connection is still being opened names that shorter bound and its
+property. A property that is not a positive whole number is a usage
 error (exit 2) of a remote run; a local run never reads these properties.
 
 ## ⭐ The rule corpus is bundled

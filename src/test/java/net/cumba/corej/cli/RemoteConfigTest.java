@@ -181,6 +181,22 @@ class RemoteConfigTest
 
 
     /**
+     * CL-P27c NIT-1: a URL of slashes only normalises to none, so the run is local, and a local run
+     * never reads the remote bounds.
+     */
+    @Test
+    void aUrlOfSlashesOnlyIsLocalAndIgnoresABadRemoteOnlyProperty()
+    {
+        System.setProperty(RemoteConfig.PROP_URL, " // ");
+        System.setProperty(RemoteConfig.PROP_CONNECT_TIMEOUT, "ten");
+        RemoteConfig local = RemoteConfig.resolve(args());
+        assertFalse(local.isRemote());
+        assertNull(local.baseUrl());
+        assertEquals(RemoteConfig.Timeouts.DEFAULTS, local.timeouts());
+    }
+
+
+    /**
      * RV-P27c L1 through the CLI: a local run with a bad remote-only property reaches its own
      * checks (here: the missing {@code -ca} store) instead of failing on the property.
      */
