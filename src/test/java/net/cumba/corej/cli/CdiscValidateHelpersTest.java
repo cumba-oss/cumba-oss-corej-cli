@@ -1097,9 +1097,10 @@ class CdiscValidateHelpersTest
     @Test
     void namesAFile_refusesWhatLeavesNoReportName()
     {
-        // and a blank value: Path.of("") is the working directory, whose name is not a report name
+        // and a blank value: Path.of("") is the working directory, whose name is not a report name;
+        // a blank file name or a blank stem before a report extension names no report either
         for (String bad : List.of(".", "..", "out/.", "out/.json", "out/.XLSX", "out/.v2.json", "",
-                "  "))
+                "  ", "out/  ", "  .json", "out/  .v2.json", "\t.xlsx"))
         {
             assertFalse(CdiscValidate.namesAFile(bad), bad);
         }

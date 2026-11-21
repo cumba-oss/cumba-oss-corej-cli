@@ -3443,7 +3443,8 @@ public final class CdiscValidate
      * Whether {@code -o} names a file the reports can be written beside: it has a file name that is
      * not {@code .} or {@code ..}, and something is left of it once a known report extension is
      * stripped ({@link #resolveOutputBase}). A blank value names nothing: {@code Path.of("")} is
-     * the working directory, and its name is not a report name.
+     * the working directory, and its name is not a report name. A blank file name, or a blank stem
+     * before a report extension ({@code out/  .json}), names no report either.
      */
     static boolean namesAFile(String aOutput)
     {
@@ -3452,7 +3453,7 @@ public final class CdiscValidate
             return false;
         }
         String name = fileName(Path.of(aOutput).toAbsolutePath());
-        if (name.isEmpty() || ".".equals(name) || "..".equals(name))
+        if (name.isBlank() || ".".equals(name) || "..".equals(name))
         {
             return false;
         }
@@ -3461,7 +3462,7 @@ public final class CdiscValidate
         {
             if (lower.endsWith(ext))
             {
-                return name.length() > ext.length();
+                return !name.substring(0, name.length() - ext.length()).isBlank();
             }
         }
         return true;
