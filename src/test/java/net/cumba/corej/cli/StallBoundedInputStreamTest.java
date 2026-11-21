@@ -2,6 +2,7 @@ package net.cumba.corej.cli;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -74,7 +75,7 @@ class StallBoundedInputStreamTest
             SocketTimeoutException why = assertTimeoutPreemptively(Duration.ofSeconds(10),
                     () -> assertThrows(SocketTimeoutException.class, () -> in.read(new byte[8])));
             assertTrue(why.getMessage().contains(ARTEFACT.toString()), why.getMessage());
-            assertTrue(why.getMessage().contains("PT0.2S"), why.getMessage());
+            assertTrue(why.getMessage().contains("200 ms"), why.getMessage());
             // the stream stays failed: a second read does not block again
             SocketTimeoutException again = assertTimeoutPreemptively(Duration.ofSeconds(1),
                     () -> assertThrows(SocketTimeoutException.class, in::read));
@@ -153,5 +154,32 @@ class StallBoundedInputStreamTest
                 () -> new StallBoundedInputStream(body, ARTEFACT, Duration.ofMillis(-1)));
         assertEquals(Duration.ofMillis(1),
                 StallBoundedInputStream.requirePositive(Duration.ofMillis(1)));
+    }
+
+
+    /**
+     * The message names the bound in milliseconds and the URI without its user info, as
+     * {@code JdkHttpTransport.bodyTimedOut} does: a password in a repository URL never reaches a
+     * log or a dialog (RV-P27c L6).
+     */
+    @Test
+    void theMessageNamesTheBoundInMillisecondsAndDropsTheUserInfo() throws IOException
+    {
+        URI secret = URI.create("https://reader:s3cret@repo.example:8443/some/artefact?v=1");
+        StallBoundedInputStream.AlarmScheduler now = (aAlarm, aDelay) ->
+        {
+            aAlarm.run();
+            return CompletableFuture.completedFuture(null);
+        };
+        try (InputStream in = new StallBoundedInputStream(new SilentBody(), secret,
+                Duration.ofSeconds(60), now))
+        {
+            SocketTimeoutException why = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                    () -> assertThrows(SocketTimeoutException.class, in::read));
+            assertEquals("The server sent nothing for 60000 ms while downloading"
+                    + " https://repo.example:8443/some/artefact?v=1", why.getMessage());
+            assertFalse(why.getMessage().contains("s3cret"), why.getMessage());
+        }
+        assertEquals(ARTEFACT, StallBoundedInputStream.shown(ARTEFACT), "no user info: unchanged");
     }
 }

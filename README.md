@@ -390,8 +390,11 @@ run (exit 2, `Error: remote validation failed: …`) instead of holding it for e
 | one read of an answer's body (a report can be large) | 60 s without a byte | `corej.remote.bodyStallSeconds` |
 
 The body bound is per read: a report that keeps arriving is never cut, however long it takes. The
-check itself is not bounded — the poll repeats until the run ends. A property that is not a
-positive whole number is a usage error (exit 2).
+check itself is not bounded — the poll repeats until the run ends. An expired bound names the URL,
+the bound in milliseconds and the property to raise; for the three POSTs (create the session,
+upload a file, start the check) it adds *"the server may still complete this request"* — the CLI
+stopped waiting, nothing told the server. A property that is not a positive whole number is a usage
+error (exit 2) of a remote run; a local run never reads these properties.
 
 ## ⭐ The rule corpus is bundled
 

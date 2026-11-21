@@ -1,6 +1,7 @@
 package net.cumba.corej.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,11 +13,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.http.HttpRequest;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -95,12 +99,67 @@ class RemoteValidationClientBoundsTest
     {
         handler = exchange -> await();
         RemoteValidationClient c = client();
+        String base = "http://localhost:" + server.getAddress().getPort();
         long start = System.nanoTime();
-        assertTimeoutPreemptively(Duration.ofSeconds(20),
+        HttpTimeoutException post = assertTimeoutPreemptively(Duration.ofSeconds(20),
                 () -> assertThrows(HttpTimeoutException.class, c::createSession));
         assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(15));
-        assertTimeoutPreemptively(Duration.ofSeconds(20),
+        // RV-P27c L2: the URL, the bound, the property to raise; a POST may still complete
+        assertEquals(
+                "No answer from POST " + base + "/api/sessions within 1000 ms (raise -D"
+                        + RemoteConfig.PROP_REQUEST_TIMEOUT
+                        + " to wait longer); the server may still complete this request",
+                post.getMessage());
+        assertTrue(post.getCause() instanceof HttpTimeoutException, "the JDK's own expiry");
+        HttpTimeoutException get = assertTimeoutPreemptively(Duration.ofSeconds(20),
                 () -> assertThrows(HttpTimeoutException.class, c::serverInfo));
+        assertEquals("No answer from GET " + base + "/api/info within 1000 ms (raise -D"
+                + RemoteConfig.PROP_REQUEST_TIMEOUT + " to wait longer)", get.getMessage());
+    }
+
+
+    /**
+     * RV-P27c L2: the upload and the check start are POSTs too, and the long poll names its bound.
+     */
+    @Test
+    void everyPostSaysTheServerMayStillCompleteAndTheLongPollNamesItsBound(@TempDir Path aDir)
+        throws IOException
+    {
+        handler = exchange -> await();
+        RemoteValidationClient c = client();
+        Path file = Files.write(aDir.resolve("dm.xpt"), new byte[16]);
+        HttpTimeoutException upload = assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> assertThrows(HttpTimeoutException.class,
+                        () -> c.uploadFile("s1", file, "dm.xpt")));
+        assertTrue(
+                upload.getMessage().contains("POST ") && upload.getMessage()
+                        .endsWith("; the server may still complete this request"),
+                upload.getMessage());
+        assertTrue(upload.getMessage().contains("/api/sessions/s1/files"), upload.getMessage());
+        HttpTimeoutException check = assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> assertThrows(HttpTimeoutException.class, () -> c.startCheck("s1", Map.of())));
+        assertTrue(check.getMessage().endsWith("; the server may still complete this request"),
+                check.getMessage());
+        HttpTimeoutException poll = assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> assertThrows(HttpTimeoutException.class, () -> c.awaitStatus("r1", 1)));
+        assertTrue(poll.getMessage().contains("within 2000 ms"), poll.getMessage());
+        assertFalse(poll.getMessage().contains("may still complete"), poll.getMessage());
+    }
+
+
+    /** RV-P27c L2: a request's user info never reaches the message. */
+    @Test
+    void theMessageDropsTheUserInfo()
+    {
+        HttpRequest r = HttpRequest
+                .newBuilder(URI.create("http://u:s3cret@host.example:8080/api/sessions"))
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        String said = RemoteValidationClient.requestTimedOut(r, Duration.ofSeconds(60))
+                .getMessage();
+        assertTrue(said.startsWith(
+                "No answer from POST http://host.example:8080/api/sessions" + " within 60000 ms"),
+                said);
+        assertFalse(said.contains("s3cret"), said);
     }
 
 
@@ -121,7 +180,7 @@ class RemoteValidationClientBoundsTest
         SocketTimeoutException stalled = assertTimeoutPreemptively(Duration.ofSeconds(20),
                 () -> assertThrows(SocketTimeoutException.class, () -> c.fetchReport("run-1")));
         assertTrue(stalled.getMessage().contains("/api/checks/run-1/report"), stalled.getMessage());
-        assertTrue(stalled.getMessage().contains("PT1S"), stalled.getMessage());
+        assertTrue(stalled.getMessage().contains("1000 ms"), stalled.getMessage());
     }
 
 

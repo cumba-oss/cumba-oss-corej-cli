@@ -25,7 +25,8 @@ import org.jspecify.annotations.Nullable;
  * Every request to the server is bounded ({@link Timeouts}, PLAN-bugfix-bounded-product-waits W95):
  * the bounds come from the system properties {@value #PROP_CONNECT_TIMEOUT},
  * {@value #PROP_REQUEST_TIMEOUT} and {@value #PROP_BODY_STALL} (whole seconds, positive), else
- * their defaults; a value that is not a positive whole number is refused.
+ * their defaults; a value that is not a positive whole number is refused. They are read only in
+ * remote mode: a local run ignores them.
  * </p>
  */
 final class RemoteConfig
@@ -125,7 +126,8 @@ final class RemoteConfig
      *            the parsed command line.
      * @return the configuration.
      * @throws IllegalArgumentException
-     *             when a timeout property is not a positive whole number of seconds.
+     *             when a timeout property is not a positive whole number of seconds - read only
+     *             when a URL resolves (a local run never uses them).
      */
     static RemoteConfig resolve(CdiscValidate.Args args)
     {
@@ -146,9 +148,12 @@ final class RemoteConfig
                     + Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
         }
         Timeouts d = Timeouts.DEFAULTS;
-        Timeouts timeouts = new Timeouts(seconds(PROP_CONNECT_TIMEOUT, d.connect()),
-                seconds(PROP_REQUEST_TIMEOUT, d.request()), seconds(PROP_BODY_STALL, d.bodyStall()),
-                d.minUploadRate());
+        // the bounds are read only for a remote run: a bad remote-only property must not break a
+        // local run that never uses it (RV-P27c L1)
+        Timeouts timeouts = url == null ? d
+                : new Timeouts(seconds(PROP_CONNECT_TIMEOUT, d.connect()),
+                        seconds(PROP_REQUEST_TIMEOUT, d.request()),
+                        seconds(PROP_BODY_STALL, d.bodyStall()), d.minUploadRate());
         return new RemoteConfig(normalise(url), auth, timeouts);
     }
 

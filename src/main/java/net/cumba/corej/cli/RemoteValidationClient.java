@@ -8,11 +8,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,7 +36,8 @@ import org.jspecify.annotations.Nullable;
  * poll's by that plus its {@code waitSeconds}, an upload's by that plus the body's time at the
  * slowest accepted rate; and every read of the answer's body by the body stall. A server that
  * accepts and never answers fails the request with an {@link IOException} instead of holding the
- * CLI for ever.
+ * CLI for ever; an expired head names the URL, the bound and the property to raise, and for a POST
+ * that the server may still complete the request.
  * </p>
  */
 final class RemoteValidationClient
@@ -262,7 +265,23 @@ final class RemoteValidationClient
         // does not auto-decompress, so body(...) handles the Content-Encoding: gzip case.
         HttpRequest request = b.header("Accept-Encoding", "gzip").timeout(aTimeout).build();
         // the request timeout ends with the head: the body is read under the stall bound
-        HttpResponse<InputStream> r = http.send(request, BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> r;
+        try
+        {
+            r = http.send(request, BodyHandlers.ofInputStream());
+        }
+        catch (HttpConnectTimeoutException e)
+        {
+            throw timedOut(new HttpConnectTimeoutException(
+                    "No connection to " + StallBoundedInputStream.shown(request.uri()) + " within "
+                            + timeouts.connect().toMillis() + " ms (raise -D"
+                            + RemoteConfig.PROP_CONNECT_TIMEOUT + " to wait longer)"),
+                    e);
+        }
+        catch (HttpTimeoutException e)
+        {
+            throw timedOut(requestTimedOut(request, aTimeout), e);
+        }
         byte[] body;
         try (InputStream in = new StallBoundedInputStream(r.body(), request.uri(),
                 timeouts.bodyStall()))
@@ -270,6 +289,30 @@ final class RemoteValidationClient
             body = in.readAllBytes();
         }
         return new Answer(r.statusCode(), decode(body, r.headers()));
+    }
+
+
+    /**
+     * The expiry of a request's head: names the URL, the bound and the property to raise; for a
+     * POST (create session, upload, start check) it also says the server may still complete the
+     * request - the client stopped waiting, nothing told the server (the meta repository's
+     * {@code .claude/docs/bounded-waits.md}, "Expiry on a call that may still succeed"; RV-P27c
+     * L2). Package-private for tests.
+     */
+    static HttpTimeoutException requestTimedOut(HttpRequest aRequest, Duration aTimeout)
+    {
+        boolean mayComplete = "POST".equals(aRequest.method());
+        return new HttpTimeoutException("No answer from " + aRequest.method() + " "
+                + StallBoundedInputStream.shown(aRequest.uri()) + " within " + aTimeout.toMillis()
+                + " ms (raise -D" + RemoteConfig.PROP_REQUEST_TIMEOUT + " to wait longer)"
+                + (mayComplete ? "; the server may still complete this request" : ""));
+    }
+
+
+    private static HttpTimeoutException timedOut(HttpTimeoutException aWhy, Throwable aCause)
+    {
+        aWhy.initCause(aCause);
+        return aWhy;
     }
 
 

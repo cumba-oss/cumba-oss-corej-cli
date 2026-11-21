@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.Future;
@@ -17,9 +18,10 @@ import org.jspecify.annotations.Nullable;
  * A download body whose every read is bounded by a stall (the meta repository's
  * {@code .claude/docs/bounded-waits.md}; PLAN-bugfix-bounded-product-waits W95): when a read gets
  * nothing within the stall, an alarm closes the HTTP client's body stream under it, which ends the
- * blocked read, and the read fails with a {@link SocketTimeoutException} naming the URI and the
- * bound. The bound is per read, so a body that keeps moving is never cut, however long it takes;
- * the time between two reads is the caller's and is not bounded.
+ * blocked read, and the read fails with a {@link SocketTimeoutException} naming the URI (without
+ * its user info) and the bound in milliseconds. The bound is per read, so a body that keeps moving
+ * is never cut, however long it takes; the time between two reads is the caller's and is not
+ * bounded.
  * <p>
  * Before, the body was read with no bound: a server (or a middlebox) that sent the head and then
  * nothing held the reading thread for ever. The request timeout does not help - it ends with the
@@ -172,13 +174,39 @@ final class StallBoundedInputStream extends FilterInputStream
 
     private SocketTimeoutException stalledException(@Nullable IOException aCause)
     {
-        SocketTimeoutException why = new SocketTimeoutException(
-                "The server sent nothing for " + stall + " while downloading " + uri);
+        SocketTimeoutException why = new SocketTimeoutException("The server sent nothing for "
+                + stall.toMillis() + " ms while downloading " + shown(uri));
         if (aCause != null)
         {
             why.initCause(aCause);
         }
         return why;
+    }
+
+
+    /**
+     * The URI as a message shows it: its user info dropped so a password never reaches a log or a
+     * dialog, as {@code JdkHttpTransport.bodyTimedOut} does. Package-private for tests.
+     *
+     * @param aUri
+     *            the URI.
+     * @return {@code aUri} without its user info.
+     */
+    static URI shown(URI aUri)
+    {
+        if (aUri.getRawUserInfo() == null)
+        {
+            return aUri;
+        }
+        try
+        {
+            return new URI(aUri.getScheme(), null, aUri.getHost(), aUri.getPort(), aUri.getPath(),
+                    aUri.getQuery(), aUri.getFragment());
+        }
+        catch (URISyntaxException e)
+        {
+            return URI.create(aUri.getScheme() + "://" + aUri.getHost());
+        }
     }
 
 

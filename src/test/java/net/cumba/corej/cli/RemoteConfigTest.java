@@ -6,16 +6,22 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Unit tests for {@link RemoteConfig} URL/auth resolution and CLI-over-system-property precedence.
  */
+@org.junit.jupiter.api.extension.ExtendWith(WorkingDirectoryStaysCleanExtension.class)
+@org.junit.jupiter.api.extension.ExtendWith(HomeStaysCleanExtension.class)
 class RemoteConfigTest
 {
 
@@ -134,6 +140,7 @@ class RemoteConfigTest
     @Test
     void theTimeoutsComeFromTheirProperties()
     {
+        System.setProperty(RemoteConfig.PROP_URL, "http://sys:8080");
         System.setProperty(RemoteConfig.PROP_CONNECT_TIMEOUT, "5");
         System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, " 120 ");
         System.setProperty(RemoteConfig.PROP_BODY_STALL, "300");
@@ -148,6 +155,7 @@ class RemoteConfigTest
     @Test
     void aTimeoutThatIsNoPositiveWholeNumberIsRefused()
     {
+        System.setProperty(RemoteConfig.PROP_URL, "http://sys:8080");
         System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, "0");
         IllegalArgumentException zero = assertThrows(IllegalArgumentException.class,
                 () -> RemoteConfig.resolve(args()));
@@ -157,5 +165,40 @@ class RemoteConfigTest
         IllegalArgumentException word = assertThrows(IllegalArgumentException.class,
                 () -> RemoteConfig.resolve(args()));
         assertTrue(word.getMessage().contains("'1m'"), word.getMessage());
+    }
+
+
+    /** RV-P27c L1: a local run never reads the remote bounds, so a bad one cannot refuse it. */
+    @Test
+    void aLocalResolveIgnoresABadRemoteOnlyProperty()
+    {
+        System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, "1m");
+        System.setProperty(RemoteConfig.PROP_BODY_STALL, "0");
+        RemoteConfig local = RemoteConfig.resolve(args());
+        assertFalse(local.isRemote());
+        assertEquals(RemoteConfig.Timeouts.DEFAULTS, local.timeouts());
+    }
+
+
+    /**
+     * RV-P27c L1 through the CLI: a local run with a bad remote-only property reaches its own
+     * checks (here: the missing {@code -ca} store) instead of failing on the property.
+     */
+    @Test
+    void aLocalRunIsNotRefusedForABadRemoteOnlyProperty(@TempDir Path aDir) throws Exception
+    {
+        System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, "1m");
+        Path missing = aDir.resolve("no-such-store.zip");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int rc = OfflineCli.run(new String[]
+        {
+                "-d", aDir.toString(), "-ca", missing.toString()
+        }, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+        String said = err.toString(StandardCharsets.UTF_8);
+        assertEquals(2, rc, said);
+        assertTrue(said.contains("does not exist"), said);
+        assertFalse(said.contains(RemoteConfig.PROP_REQUEST_TIMEOUT), said);
     }
 }
