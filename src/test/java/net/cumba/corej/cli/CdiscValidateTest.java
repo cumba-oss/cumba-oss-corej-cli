@@ -1595,6 +1595,15 @@ class CdiscValidateTest
                 """);
         writeCdiscManifest(rulesDir, rulesFile);
 
+        // The refusal is asserted BEFORE the run, so a lifted refusal fails here with nothing
+        // written. Both guards (parse time and resolveOutputBase) ask namesAFile; were it to accept
+        // a blank value, the run below would succeed and write reports named after the blank stem
+        // into the cwd (for "", the cwd-named report into its parent) - and a pitest minion's cwd
+        // is the repository root, not surefire's target/test-cwd: a mutant doing exactly that left
+        // the "<two spaces>.json" report and both runtime CSVs in the checkout (2026-11-21).
+        assertFalse(CdiscValidate.namesAFile(aOutput),
+                "a blank -o must name no file, or the run below writes beside the cwd");
+
         Path cwd = Path.of("").toAbsolutePath();
         Path parent = cwd.getParent();
         java.util.Set<Path> cwdBefore = listing(cwd);
