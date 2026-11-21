@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
@@ -14,6 +16,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +28,14 @@ import org.jspecify.annotations.Nullable;
  * Thin HTTP client for the corej REST validation service, used by {@link CdiscValidate}'s
  * {@code --remote} mode. Wraps the JDK {@link HttpClient}; applies a resolved {@code Authorization}
  * header (basic or bearer) to every request; parses responses with Jackson.
+ * <p>
+ * Every request is bounded (PLAN-bugfix-bounded-product-waits W95, {@link RemoteConfig.Timeouts}):
+ * the connection by the connect timeout; the answer's head by the request timeout - the status long
+ * poll's by that plus its {@code waitSeconds}, an upload's by that plus the body's time at the
+ * slowest accepted rate; and every read of the answer's body by the body stall. A server that
+ * accepts and never answers fails the request with an {@link IOException} instead of holding the
+ * CLI for ever.
+ * </p>
  */
 final class RemoteValidationClient
 {
@@ -37,12 +48,28 @@ final class RemoteValidationClient
 
     private final ObjectMapper json = new ObjectMapper();
 
+    private final RemoteConfig.Timeouts timeouts;
+
     RemoteValidationClient(String baseUrl, @Nullable String authHeader)
+    {
+        this(baseUrl, authHeader, RemoteConfig.Timeouts.DEFAULTS);
+    }
+
+
+    RemoteValidationClient(String baseUrl, @Nullable String authHeader,
+            RemoteConfig.Timeouts timeouts)
     {
         this.baseUrl = baseUrl;
         this.authHeader = authHeader;
-        this.http = HttpClient.newHttpClient();
+        this.timeouts = timeouts;
+        this.http = HttpClient.newBuilder().connectTimeout(timeouts.connect()).build();
     }
+
+    /** An answer, its body read to the end under the body stall and decoded. */
+    private record Answer(int statusCode, String text)
+    {
+    }
+
 
     /**
      * What {@code GET /api/info} says about the server: its HTTP status and, on a 200, the service
@@ -89,7 +116,7 @@ final class RemoteValidationClient
      */
     ServerInfo serverInfo() throws IOException, InterruptedException
     {
-        HttpResponse<byte[]> r = send(authed(HttpRequest.newBuilder(uri("/api/info")))
+        Answer r = send(authed(HttpRequest.newBuilder(uri("/api/info")))
                 .header("Accept", "application/json").GET());
         if (r.statusCode() != 200)
         {
@@ -135,7 +162,7 @@ final class RemoteValidationClient
 
     String createSession() throws IOException, InterruptedException
     {
-        HttpResponse<byte[]> r = send(authed(HttpRequest.newBuilder(uri("/api/sessions")))
+        Answer r = send(authed(HttpRequest.newBuilder(uri("/api/sessions")))
                 .header("Accept", "application/json").POST(BodyPublishers.noBody()));
         require(r, 201, "create session");
         return json.readTree(body(r)).path("sessionId").asText();
@@ -147,10 +174,9 @@ final class RemoteValidationClient
     {
         String boundary = "corejBoundary" + UUID.randomUUID();
         byte[] body = multipart(boundary, filename, Files.readAllBytes(file));
-        HttpResponse<byte[]> r = send(
-                authed(HttpRequest.newBuilder(uri("/api/sessions/" + sessionId + "/files")))
-                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                        .POST(BodyPublishers.ofByteArray(body)));
+        Answer r = send(authed(HttpRequest.newBuilder(uri("/api/sessions/" + sessionId + "/files")))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(BodyPublishers.ofByteArray(body)), timeouts.upload(body.length));
         require(r, 201, "upload " + filename);
     }
 
@@ -159,7 +185,7 @@ final class RemoteValidationClient
         throws IOException, InterruptedException
     {
         String requestJson = json.writeValueAsString(request);
-        HttpResponse<byte[]> r = send(
+        Answer r = send(
                 authed(HttpRequest.newBuilder(uri("/api/sessions/" + sessionId + "/checks")))
                         .header("Content-Type", "application/json")
                         .header("Accept", "application/json")
@@ -171,9 +197,11 @@ final class RemoteValidationClient
 
     JsonNode awaitStatus(String runId, int waitSeconds) throws IOException, InterruptedException
     {
-        HttpResponse<byte[]> r = send(authed(HttpRequest
-                .newBuilder(uri("/api/checks/" + runId + "/status?waitSeconds=" + waitSeconds)))
-                        .header("Accept", "application/json").GET());
+        Answer r = send(
+                authed(HttpRequest.newBuilder(
+                        uri("/api/checks/" + runId + "/status?waitSeconds=" + waitSeconds)))
+                                .header("Accept", "application/json").GET(),
+                timeouts.longPoll(waitSeconds));
         require(r, 200, "status");
         return json.readTree(body(r));
     }
@@ -181,9 +209,8 @@ final class RemoteValidationClient
 
     String fetchReport(String runId) throws IOException, InterruptedException
     {
-        HttpResponse<byte[]> r = send(
-                authed(HttpRequest.newBuilder(uri("/api/checks/" + runId + "/report")))
-                        .header("Accept", "application/json").GET());
+        Answer r = send(authed(HttpRequest.newBuilder(uri("/api/checks/" + runId + "/report")))
+                .header("Accept", "application/json").GET());
         require(r, 200, "fetch report");
         return body(r);
     }
@@ -203,9 +230,8 @@ final class RemoteValidationClient
      */
     String fetchReportV2(String runId) throws IOException, InterruptedException
     {
-        HttpResponse<byte[]> r = send(
-                authed(HttpRequest.newBuilder(uri("/api/checks/" + runId + "/report-v2")))
-                        .header("Accept", "application/json").GET());
+        Answer r = send(authed(HttpRequest.newBuilder(uri("/api/checks/" + runId + "/report-v2")))
+                .header("Accept", "application/json").GET());
         require(r, 200, "fetch report v2");
         return body(r);
     }
@@ -223,12 +249,33 @@ final class RemoteValidationClient
     }
 
 
-    private HttpResponse<byte[]> send(HttpRequest.Builder b)
+    private Answer send(HttpRequest.Builder b) throws IOException, InterruptedException
+    {
+        return send(b, timeouts.request());
+    }
+
+
+    private Answer send(HttpRequest.Builder b, Duration aTimeout)
         throws IOException, InterruptedException
     {
         // Ask the server to gzip large responses (reports can exceed 70 MiB). The JDK HttpClient
         // does not auto-decompress, so body(...) handles the Content-Encoding: gzip case.
-        return http.send(b.header("Accept-Encoding", "gzip").build(), BodyHandlers.ofByteArray());
+        HttpRequest request = b.header("Accept-Encoding", "gzip").timeout(aTimeout).build();
+        // the request timeout ends with the head: the body is read under the stall bound
+        HttpResponse<InputStream> r = http.send(request, BodyHandlers.ofInputStream());
+        byte[] body;
+        try (InputStream in = new StallBoundedInputStream(r.body(), request.uri(),
+                timeouts.bodyStall()))
+        {
+            body = in.readAllBytes();
+        }
+        return new Answer(r.statusCode(), decode(body, r.headers()));
+    }
+
+
+    private static String body(Answer r)
+    {
+        return r.text();
     }
 
 
@@ -236,14 +283,13 @@ final class RemoteValidationClient
      * Decodes a response body to a UTF-8 string, transparently gunzipping it when the server
      * answered with {@code Content-Encoding: gzip}.
      */
-    private static String body(HttpResponse<byte[]> r) throws IOException
+    private static String decode(byte[] raw, HttpHeaders headers) throws IOException
     {
-        byte[] raw = r.body();
-        if (raw == null || raw.length == 0)
+        if (raw.length == 0)
         {
             return "";
         }
-        String encoding = r.headers().firstValue("Content-Encoding").orElse("");
+        String encoding = headers.firstValue("Content-Encoding").orElse("");
         if ("gzip".equalsIgnoreCase(encoding))
         {
             try (GZIPInputStream gz = new GZIPInputStream(new ByteArrayInputStream(raw)))
@@ -255,7 +301,7 @@ final class RemoteValidationClient
     }
 
 
-    private void require(HttpResponse<byte[]> r, int expected, String what) throws IOException
+    private void require(Answer r, int expected, String what) throws IOException
     {
         if (r.statusCode() != expected)
         {

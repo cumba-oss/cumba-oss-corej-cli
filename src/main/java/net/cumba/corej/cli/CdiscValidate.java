@@ -636,7 +636,16 @@ public final class CdiscValidate
             return 0;
         }
 
-        RemoteConfig remote = RemoteConfig.resolve(parsed);
+        RemoteConfig remote;
+        try
+        {
+            remote = RemoteConfig.resolve(parsed);
+        }
+        catch (IllegalArgumentException e)
+        {
+            err.println("Error: " + e.getMessage());
+            return 2;
+        }
         if (remote.isRemote())
         {
             if (parsed.installDictionaries)
@@ -886,7 +895,8 @@ public final class CdiscValidate
         // runRemote is only reached after RemoteConfig.isRemote() (baseUrl != null) in run(...).
         String baseUrl = java.util.Objects.requireNonNull(remote.baseUrl(),
                 "baseUrl is non-null when isRemote() is true");
-        RemoteValidationClient client = new RemoteValidationClient(baseUrl, remote.authHeader());
+        RemoteValidationClient client = new RemoteValidationClient(baseUrl, remote.authHeader(),
+                remote.timeouts());
         try
         {
             // CDC-D1: a server that would ignore a declared key would run the check undeclared,

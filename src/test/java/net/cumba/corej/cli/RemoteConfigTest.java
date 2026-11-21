@@ -3,9 +3,11 @@ package net.cumba.corej.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +27,9 @@ class RemoteConfigTest
         System.clearProperty(RemoteConfig.PROP_USER);
         System.clearProperty(RemoteConfig.PROP_PASSWORD);
         System.clearProperty(RemoteConfig.PROP_TOKEN);
+        System.clearProperty(RemoteConfig.PROP_CONNECT_TIMEOUT);
+        System.clearProperty(RemoteConfig.PROP_REQUEST_TIMEOUT);
+        System.clearProperty(RemoteConfig.PROP_BODY_STALL);
     }
 
 
@@ -116,5 +121,41 @@ class RemoteConfigTest
         CdiscValidate.Args a = args();
         a.remote = "http://h";
         assertNull(RemoteConfig.resolve(a).authHeader());
+    }
+
+
+    @Test
+    void theTimeoutsDefaultWithoutProperties()
+    {
+        assertEquals(RemoteConfig.Timeouts.DEFAULTS, RemoteConfig.resolve(args()).timeouts());
+    }
+
+
+    @Test
+    void theTimeoutsComeFromTheirProperties()
+    {
+        System.setProperty(RemoteConfig.PROP_CONNECT_TIMEOUT, "5");
+        System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, " 120 ");
+        System.setProperty(RemoteConfig.PROP_BODY_STALL, "300");
+        RemoteConfig.Timeouts t = RemoteConfig.resolve(args()).timeouts();
+        assertEquals(Duration.ofSeconds(5), t.connect());
+        assertEquals(Duration.ofMinutes(2), t.request());
+        assertEquals(Duration.ofMinutes(5), t.bodyStall());
+        assertEquals(RemoteConfig.Timeouts.DEFAULTS.minUploadRate(), t.minUploadRate());
+    }
+
+
+    @Test
+    void aTimeoutThatIsNoPositiveWholeNumberIsRefused()
+    {
+        System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, "0");
+        IllegalArgumentException zero = assertThrows(IllegalArgumentException.class,
+                () -> RemoteConfig.resolve(args()));
+        assertTrue(zero.getMessage().contains(RemoteConfig.PROP_REQUEST_TIMEOUT),
+                zero.getMessage());
+        System.setProperty(RemoteConfig.PROP_REQUEST_TIMEOUT, "1m");
+        IllegalArgumentException word = assertThrows(IllegalArgumentException.class,
+                () -> RemoteConfig.resolve(args()));
+        assertTrue(word.getMessage().contains("'1m'"), word.getMessage());
     }
 }

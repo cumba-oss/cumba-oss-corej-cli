@@ -376,6 +376,23 @@ A remote run the server refuses for its input or options exits 2, as locally; a 
 exits 1. The server says which in the run status's `failureKind` (`INPUT` or `EXECUTION`); a
 cancelled run, and a server released before `failureKind`, exit 1.
 
+### Remote mode: the request bounds
+
+Every request of a `--remote` run is bounded, so a server that accepts and never answers ends the
+run (exit 2, `Error: remote validation failed: …`) instead of holding it for ever:
+
+| what | bound | system property (whole seconds) |
+|---|---|---|
+| opening a connection | 10 s | `corej.remote.connectTimeoutSeconds` |
+| the answer's head of every request | 60 s | `corej.remote.requestTimeoutSeconds` |
+| the status long poll | the request bound + the poll's 30 s wait | — |
+| an upload | the request bound + the body's time at 64 KiB/s | — |
+| one read of an answer's body (a report can be large) | 60 s without a byte | `corej.remote.bodyStallSeconds` |
+
+The body bound is per read: a report that keeps arriving is never cut, however long it takes. The
+check itself is not bounded — the poll repeats until the run ends. A property that is not a
+positive whole number is a usage error (exit 2).
+
 ## ⭐ The rule corpus is bundled
 
 **`rules/` and `rules-define/` ship FULL**, so a freshly unzipped bundle validates out of the box.
