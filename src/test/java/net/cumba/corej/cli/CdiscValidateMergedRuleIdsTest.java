@@ -109,6 +109,14 @@ class CdiscValidateMergedRuleIdsTest
         {
             return lines.stream().anyMatch(l -> l.contains(aText));
         }
+
+
+        /** Whether a line at WARNING (RV-P51T2b N1: not only that it exists) holds the text. */
+        boolean warns(String aText)
+        {
+            return lines.stream().anyMatch(
+                    l -> l.startsWith(Level.WARNING.getName() + ": ") && l.contains(aText));
+        }
     }
 
     private Run run(String aName, String... aSelection) throws Exception
@@ -129,7 +137,8 @@ class CdiscValidateMergedRuleIdsTest
                     new PrintStream(err, true, StandardCharsets.UTF_8));
             lines = log.records().stream().filter(
                     r -> r.getLevel().intValue() >= Level.INFO.intValue() && r.getMessage() != null)
-                    .map(r -> java.text.MessageFormat.format(r.getMessage(), r.getParameters()))
+                    .map(r -> r.getLevel().getName() + ": "
+                            + java.text.MessageFormat.format(r.getMessage(), r.getParameters()))
                     .toList();
         }
         String errText = err.toString(StandardCharsets.UTF_8);
@@ -179,7 +188,7 @@ class CdiscValidateMergedRuleIdsTest
     {
         Run r = run("unknown", "-r", "CORE-TEST-MRG-NONE", "-r", SURVIVOR);
         assertEquals(1, r.issues(SURVIVOR, "lb.csv"));
-        assertTrue(r.says("Rule CORE-TEST-MRG-NONE named in the run's rule include list is no"
+        assertTrue(r.warns("Rule CORE-TEST-MRG-NONE named in the run's rule include list is no"
                 + " rule of this corpus or run; it selects nothing"), r.lines().toString());
         assertTrue(r.says("Rule " + SURVIVOR + " also covers what the rule(s) merged into it"
                 + " covered: " + REMOVED + " (Domains VS)"), r.lines().toString());
