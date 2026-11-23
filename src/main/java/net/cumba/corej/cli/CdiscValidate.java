@@ -2603,7 +2603,10 @@ public final class CdiscValidate
 
     /**
      * The report as the seeder would have written it for the real target, not the staging file: the
-     * target, and every line that can name the file (warnings, misses, details, codetables lines).
+     * target, and every line that can name the file (warnings, misses, details, codetables lines,
+     * reference-list lines). Every list the report carries is copied: a copy through a narrower
+     * constructor drops the newer ones (PLAN-feature-store-iso3166-countries: the reference-list
+     * lines vanished from {@code details()}).
      */
     private static StoreSeedReport retarget(StoreSeedReport aReport, Path aStaging, Path aTarget)
     {
@@ -2617,7 +2620,7 @@ public final class CdiscValidate
                 aReport.errataUnreached(), aReport.errataNotApplicable(),
                 lines.apply(aReport.footnoteLabels()), aReport.supplemented(),
                 lines.apply(aReport.supplementSkipped()), lines.apply(aReport.supplementReplaced()),
-                lines.apply(aReport.codetableLines()));
+                lines.apply(aReport.codetableLines()), lines.apply(aReport.referenceListLines()));
     }
 
 

@@ -22,7 +22,10 @@ import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.MetadataStoreFixtures;
+import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
+import net.cumba.cdisc.metadata.store.ReferenceListState;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
+import net.cumba.cdisc.metadata.store.StoredReferenceLists;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.razorvine.pickle.Pickler;
@@ -191,6 +194,39 @@ class CdiscValidateSeedCacheTest
         assertEquals(CodetableState.NOT_SEEDED, codetablesOf(store).state());
         assertTrue(dropped.err().contains("  codetables: refresh without a codetables folder"),
                 dropped.err());
+    }
+
+
+    /**
+     * PLAN-feature-store-iso3166-countries ISO-D4 on the CLI: a seed over a store whose
+     * reference-lists part carries a list this build does not know keeps that list, and the seed
+     * report's {@code reference lists:} line reaches the operator's stream. The CLI publishes a
+     * staged seed and re-targets its report to the real store; that copy must keep the report's
+     * reference-list lines (it went through the constructor without them, so the line vanished).
+     */
+    @Test
+    void aCarriedReferenceListIsReportedOnTheOperatorsStream(@TempDir Path root) throws Exception
+    {
+        Path store = root.resolve("metadata-cache.zip");
+        StoredReferenceLists.Entry later = new StoredReferenceLists.Entry("XTEST-LIST",
+                "a later list", "code", "ed-1", "a later build's source", "CC0-1.0",
+                List.of("A1", "B2"));
+        new MetadataStoreWriter().publishedCtPackages(List.of()).productCatalogue(List.of())
+                .referenceLists(StoredReferenceLists.seeded(List.of(later))).write(store);
+
+        Run run = invoke("--seed-cache-from-dir", pickleDir(root).toString(), "-ca",
+                store.toString());
+
+        assertEquals(0, run.exitCode(), run.err());
+        try (MetadataStore opened = MetadataStore.open(store))
+        {
+            StoredReferenceLists lists = opened.referenceLists();
+            assertEquals(ReferenceListState.SEEDED, lists.state());
+            assertEquals(249, lists.codes(StoredReferenceLists.ISO3166_1_ALPHA3).size());
+            assertTrue(lists.entry("XTEST-LIST").isPresent(), "the unknown list is carried");
+        }
+        assertTrue(run.err().contains("  detail: reference lists: carried forward from the existing"
+                + " store, unknown to this build: XTEST-LIST@ed-1"), run.err());
     }
 
 
