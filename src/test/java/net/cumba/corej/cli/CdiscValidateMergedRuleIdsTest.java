@@ -26,8 +26,8 @@ import org.junit.jupiter.api.io.TempDir;
  * - the engine maps - so these pin what a user of {@code -r} / {@code -er} sees.
  * {@code -er <removed id>} excludes the survivor in EVERY dataset it covers (the owner's contract:
  * <i>"disabled (by id) for all domains"</i>), {@code -r <removed
- * id>} runs it, each with the engine's INFO line and the survivor's widened-reach line, and an id
- * that is no rule of the corpus gets the WARNING. The corpus is synthetic: one package carrying the
+ * id>} runs it, each with the engine's INFO line and the survivor's widened-reach line, and the
+ * ids in none of the selected packages get ONE WARNING naming them all (MD-8, owner 2026-11-24). The corpus is synthetic: one package carrying the
  * survivor and its {@code ruleIdMap} row, and the manifest carrying the same row.
  */
 @ExtendWith(WorkingDirectoryStaysCleanExtension.class)
@@ -184,12 +184,17 @@ class CdiscValidateMergedRuleIdsTest
 
 
     @Test
-    void anIdOfNoRuleIsWarned_aNamedSurvivorAnnouncesItsReach() throws Exception
+    void theIdsNotInTheSelectedPackagesAreOneWarning_aNamedSurvivorAnnouncesItsReach()
+        throws Exception
     {
-        Run r = run("unknown", "-r", "CORE-TEST-MRG-NONE", "-r", SURVIVOR);
+        Run r = run("unknown", "-r", "CORE-TEST-MRG-NONE-B", "-r", SURVIVOR, "-r",
+                "CORE-TEST-MRG-NONE-A");
         assertEquals(1, r.issues(SURVIVOR, "lb.csv"));
-        assertTrue(r.warns("Rule CORE-TEST-MRG-NONE named in the run's rule include list is no"
-                + " rule of this corpus or run; it selects nothing"), r.lines().toString());
+        assertTrue(r.warns("2 rule ids in the run's rule include list are not in the selected"
+                + " packages and select nothing: CORE-TEST-MRG-NONE-A, CORE-TEST-MRG-NONE-B"),
+                r.lines().toString());
+        assertEquals(1, r.lines().stream().filter(l -> l.contains("CORE-TEST-MRG-NONE")).count(),
+                "one WARNING for the list (MD-8, owner 2026-11-24), not one per id");
         assertTrue(r.says("Rule " + SURVIVOR + " also covers what the rule(s) merged into it"
                 + " covered: " + REMOVED + " (Domains VS)"), r.lines().toString());
         assertTrue(!r.says("was merged into"), "the survivor itself is no removed id");
