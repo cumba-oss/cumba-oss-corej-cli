@@ -26,9 +26,10 @@ import org.junit.jupiter.api.io.TempDir;
  * - the engine maps - so these pin what a user of {@code -r} / {@code -er} sees.
  * {@code -er <removed id>} excludes the survivor in EVERY dataset it covers (the owner's contract:
  * <i>"disabled (by id) for all domains"</i>), {@code -r <removed
- * id>} runs it, each with the engine's INFO line and the survivor's widened-reach line, and the
- * ids in none of the selected packages get ONE WARNING naming them all (MD-8, owner 2026-11-24). The corpus is synthetic: one package carrying the
- * survivor and its {@code ruleIdMap} row, and the manifest carrying the same row.
+ * id>} runs it, each with the engine's INFO line and the survivor's widened-reach line, and the ids
+ * in none of the selected packages get ONE WARNING naming them all (MD-8, owner 2026-11-24). The
+ * corpus is synthetic: one package carrying the survivor and its {@code ruleIdMap} row, and the
+ * manifest carrying the same row.
  */
 @ExtendWith(WorkingDirectoryStaysCleanExtension.class)
 @ExtendWith(HomeStaysCleanExtension.class)
