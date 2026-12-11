@@ -72,7 +72,7 @@ class CdiscValidateSeedCacheTest
 
 
     /** A minimal but realistic pickle cache: one standards entry and one CT package. */
-    private static Path pickleDir(Path aRoot) throws IOException
+    static Path pickleDir(Path aRoot) throws IOException
     {
         Path dir = Files.createDirectories(aRoot.resolve("pkl"));
 
@@ -119,7 +119,7 @@ class CdiscValidateSeedCacheTest
 
 
     /** A codetables folder holding one synthetic DD-shaped mapping file (no CDISC content). */
-    private static Path codetablesDir(Path aRoot) throws IOException
+    static Path codetablesDir(Path aRoot) throws IOException
     {
         Path dir = Files.createDirectories(aRoot.resolve("codetables"));
         CodetableWorkbooks.ddShaped().write(dir.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
@@ -130,7 +130,7 @@ class CdiscValidateSeedCacheTest
     }
 
 
-    private static StoredCodetables codetablesOf(Path aStore) throws IOException
+    static StoredCodetables codetablesOf(Path aStore) throws IOException
     {
         try (MetadataStore opened = MetadataStore.open(aStore))
         {
@@ -887,7 +887,8 @@ class CdiscValidateSeedCacheTest
         try (PrintStream o = new PrintStream(out, true, StandardCharsets.UTF_8);
                 PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8))
         {
-            code = CdiscValidate.run(aArgs, o, e, OfflineCli.DENIED, aArchives);
+            code = CdiscValidate.run(aArgs, o, e, OfflineCli.DENIED, aArchives,
+                    net.cumba.cdisc.metadata.store.seed.StoreCodetablesUpdate::update);
         }
         return new Run(code, out.toString(StandardCharsets.UTF_8),
                 err.toString(StandardCharsets.UTF_8));
@@ -1705,7 +1706,7 @@ class CdiscValidateSeedCacheTest
         }
     }
 
-    private static void assertOnlyTheStore(Path aStore) throws IOException
+    static void assertOnlyTheStore(Path aStore) throws IOException
     {
         try (var listing = Files.list(aStore.getParent()))
         {

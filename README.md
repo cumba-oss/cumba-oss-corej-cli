@@ -547,6 +547,21 @@ run.sh --seed-cache --codetables-dir /path/to/codetables
   rules and says how to re-seed. Keep earlier codetable editions in the folder: only editions dated
   on or before the bound CT package apply.
 
+To add or replace the codetables of a store you already seeded — without seeding it again — run the
+**codetables-only update**:
+
+```bash
+run.sh --seed-codetables --codetables-dir /path/to/codetables
+```
+
+It reads the folder (by the same precedence; a folder is required) into the existing store's
+codetables part and changes nothing else: no source is fetched, no product or CT package is
+touched. `--seed-dry-run` applies; `--seed-overwrite` and `--remote` are usage errors (a server's
+store is updated on the server). With no store, or one holding no metadata, it exits 1: seed one
+first with a `--seed-cache*` mode. A folder holding no readable mapping file over a store that
+holds codetables is refused (exit 1) and the store's codetables are kept; so is a store another
+program published while the update ran, as for a seed.
+
 `--seed-cache-from-api` reads the live CDISC Library with the key of `CDISC_API_KEY` /
 `-Dcdisc.library.api.key` and sends every request to the Library: **no response cache** is read or
 written, so a re-seed picks up new CT packages and revised products. `CDISC_API_CACHE` is no longer

@@ -39,6 +39,7 @@ import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
 import net.cumba.cdisc.metadata.store.pickle.PickleSource;
 import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.StoreCodetablesUpdate;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
 import net.cumba.cdisc.metadata.store.seed.StoreSupplements;
@@ -238,6 +239,13 @@ import picocli.CommandLine.ParseResult;
  *                                          COREJ_CODETABLES_DIR env, corej.codetablesDir
  *                                          sysprop, else none: the existing store's codetables
  *                                          are carried forward, --seed-overwrite drops them)
+ *        --seed-codetables                the codetables-only update
+ *                                          (PLAN-feature-corej-cli-codetables-update): the
+ *                                          folder above (required) replaces the codetables of
+ *                                          the EXISTING store; nothing else changes, no source
+ *                                          is read. --seed-dry-run applies; --seed-overwrite and
+ *                                          --remote are usage errors; no store, or one holding
+ *                                          no metadata, exits 1 (seed one first).
  *
  * Java-only extras:
  *        --rules-dir &lt;dir&gt;                rules directory (default ./rules; also COREJ_RULES_DIR env / corej.rules.dir sysprop)
@@ -460,6 +468,39 @@ public final class CdiscValidate
         DictionaryInstaller create(Path aTarget, boolean aDryRun, boolean aSkipInstalled);
     }
 
+
+    /**
+     * How {@code --seed-codetables} updates the staged store
+     * (PLAN-feature-corej-cli-codetables-update CTU-C6): {@link StoreCodetablesUpdate#update}'s
+     * shape. Production is {@code StoreCodetablesUpdate::update}, bound in
+     * {@link #run(String[], PrintStream, PrintStream)}. A test hands one that plays another program
+     * publishing the store while the update runs — after the run read the target's state — so the
+     * refused publication (SL-C14) is observed on this mode's own path.
+     */
+    @FunctionalInterface
+    interface CodetablesUpdates
+    {
+
+        /**
+         * Updates the codetables of {@code aStore} from {@code aCodetablesDir} into
+         * {@code aTarget}, as {@link StoreCodetablesUpdate#update} does.
+         *
+         * @param aStore
+         *            the store to read.
+         * @param aTarget
+         *            the store file to write.
+         * @param aCodetablesDir
+         *            the codetables folder.
+         * @param aDryRun
+         *            read and report only.
+         * @return the update's report.
+         * @throws IOException
+         *             when the update is refused or fails.
+         */
+        StoreSeedReport update(Path aStore, Path aTarget, Path aCodetablesDir, boolean aDryRun)
+            throws IOException;
+    }
+
     /** The download seam in force for this invocation; never {@code null}. */
     private final DictionaryDownloads downloads;
 
@@ -469,11 +510,15 @@ public final class CdiscValidate
     /** The installer factory in force for this invocation; never {@code null}. */
     private final DictionaryInstallers installers;
 
+    /** The codetables-update seam in force for this invocation; never {@code null}. */
+    private final CodetablesUpdates codetablesUpdates;
+
     /**
      * The only constructor: every outbound channel this CLI has is supplied by the caller. The
-     * production bindings ({@link #httpDownloads()}, {@link #httpArchives()}) are chosen one level
-     * up, in {@link #run(String[], PrintStream, PrintStream)}. ⚑ The CDISC Library seam this class
-     * used to carry ({@code LibraryAccess}) went with the API-backed Define-XML library provider
+     * production bindings ({@link #httpDownloads()}, {@link #httpArchives()},
+     * {@code StoreCodetablesUpdate::update}) are chosen one level up, in
+     * {@link #run(String[], PrintStream, PrintStream)}. ⚑ The CDISC Library seam this class used to
+     * carry ({@code LibraryAccess}) went with the API-backed Define-XML library provider
      * (PLAN-define-ct-evaluation T1-8 a): the define run reads the metadata store, like the dataset
      * run, so no channel is left that needs a Library API key at validation time. The installer
      * factory is no outbound channel: {@code run} always binds {@code DictionaryInstaller::new},
@@ -486,11 +531,12 @@ public final class CdiscValidate
      * </p>
      */
     CdiscValidate(DictionaryDownloads aDownloads, PickleArchives aArchives,
-            DictionaryInstallers aInstallers)
+            DictionaryInstallers aInstallers, CodetablesUpdates aCodetablesUpdates)
     {
         downloads = aDownloads;
         archives = aArchives;
         installers = aInstallers;
+        codetablesUpdates = aCodetablesUpdates;
     }
 
 
@@ -608,13 +654,16 @@ public final class CdiscValidate
      */
     static int run(String[] args, PrintStream out, PrintStream err) throws Exception
     {
-        return run(args, out, err, httpDownloads(), httpArchives());
+        return run(args, out, err, httpDownloads(), httpArchives(), StoreCodetablesUpdate::update);
     }
 
 
-    /** Entry point for tests that control every outbound channel this CLI has. */
+    /**
+     * Entry point for tests that control every outbound channel this CLI has, and the
+     * codetables-update seam (CTU-C6).
+     */
     static int run(String[] args, PrintStream out, PrintStream err, DictionaryDownloads aDownloads,
-            PickleArchives aArchives)
+            PickleArchives aArchives, CodetablesUpdates aCodetablesUpdates)
         throws Exception
     {
         Args parsed;
@@ -657,6 +706,14 @@ public final class CdiscValidate
                         + "machine whose store you want to fill).");
                 return 2;
             }
+            if (parsed.seedCodetables)
+            {
+                // CTU-C4: a server's store is its administrator's; this mode writes a LOCAL store.
+                err.println("Error: --seed-codetables is a local maintenance mode and cannot be "
+                        + "combined with --remote. Run it without --remote, on the machine whose "
+                        + "store you want to update.");
+                return 2;
+            }
             return runRemote(parsed, remote, err);
         }
 
@@ -673,8 +730,9 @@ public final class CdiscValidate
             // exist aborts, naming the file — never a silent "no metadata store is configured".
             // --seed-cache is the one mode whose -ca may not exist yet (it is the seed target).
             // --install-dictionaries never reads the store either (review round 2, L3).
+            // --seed-codetables says itself that there is no store to update (exit 1, CTU-C2).
             boolean seeding = parsed.seedCache != null || parsed.seedCacheFromDir != null
-                    || parsed.seedCacheFromApi;
+                    || parsed.seedCacheFromApi || parsed.seedCodetables;
             if (parsed.cache != null && !parsed.cache.isBlank() && !seeding
                     && !parsed.installDictionaries && !Files.isRegularFile(Path.of(parsed.cache)))
             {
@@ -687,8 +745,8 @@ public final class CdiscValidate
             Runnable restoreStore = applyMetadataStoreConfiguration(parsed.cache);
             try
             {
-                return new CdiscValidate(aDownloads, aArchives, DictionaryInstaller::new)
-                        .run(parsed, err);
+                return new CdiscValidate(aDownloads, aArchives, DictionaryInstaller::new,
+                        aCodetablesUpdates).run(parsed, err);
             }
             finally
             {
@@ -1679,11 +1737,11 @@ public final class CdiscValidate
     private int seedCache(Args aArgs, PrintStream aErr)
     {
         int sources = (aArgs.seedCache != null ? 1 : 0) + (aArgs.seedCacheFromDir != null ? 1 : 0)
-                + (aArgs.seedCacheFromApi ? 1 : 0);
+                + (aArgs.seedCacheFromApi ? 1 : 0) + (aArgs.seedCodetables ? 1 : 0);
         if (sources > 1)
         {
-            aErr.println("Error: --seed-cache, --seed-cache-from-dir and --seed-cache-from-api "
-                    + "are mutually exclusive.");
+            aErr.println("Error: --seed-cache, --seed-cache-from-dir, --seed-cache-from-api and "
+                    + "--seed-codetables are mutually exclusive.");
             return 2;
         }
 
@@ -1800,6 +1858,155 @@ public final class CdiscValidate
         {
             return " Pass --codetables-dir to re-seed them from the codetables folder, or"
                     + " --seed-overwrite to drop them deliberately, or upgrade this tool.";
+        }
+        return "";
+    }
+
+    /** How {@code --seed-codetables} tells the operator to get a store first (CTU-C2). */
+    private static final String SEED_FIRST = "Seed one first with --seed-cache, "
+            + "--seed-cache-from-dir or --seed-cache-from-api.";
+
+    /**
+     * {@code --seed-codetables} (PLAN-feature-corej-cli-codetables-update, gap SRW-G3): rebuilds
+     * the codetables part of an EXISTING store from the codetables folder and changes nothing else
+     * — no source is read, no product or CT package is acquired (the data browser's <i>Seed from →
+     * Codetables folder only</i>). The folder comes from {@code --codetables-dir} by its precedence
+     * ({@link #codetablesDir}) and is required; the target is the seed's ({@code -ca} &gt; the
+     * configured store &gt; the application default).
+     *
+     * <p>
+     * The write is the seed's own staged path, {@link #runSeeder} with the update as its step on
+     * the staging copy (CTU-C2): the sweep, the staging lock, the target's state read before the
+     * baseline copy and compared before the move (a store another program published meanwhile is
+     * not overwritten). A dry run is the store class's own, which writes nothing. Two of
+     * {@code runSeeder}'s behaviours are decided before it runs, because they would mean something
+     * else here: a missing store (it would create the target's directories and seed from nothing),
+     * and a store holding no product and no CT package (a report that {@linkplain #yieldedNothing
+     * yields nothing} is silently not published). A store that does not open goes on to the update,
+     * which refuses it with the store's own message; this mode's remedy is
+     * {@link #codetablesRefusalRemedy} (the seed's names {@code --seed-overwrite}, a usage error
+     * here).
+     * </p>
+     *
+     * @param aArgs
+     *            the parsed arguments.
+     * @param aErr
+     *            the error stream for usage, report and failure messages.
+     * @return the process exit code: 0 when the codetables were updated (or the dry run passed); 2
+     *         on a usage error (no codetables folder, {@code --seed-overwrite}); 1 when there is no
+     *         store, when it holds no metadata, or when the update is refused or fails — a folder
+     *         of zero editions over held codetables, a store of another format, a store another
+     *         program replaced during the update.
+     */
+    private int seedCodetables(Args aArgs, PrintStream aErr)
+    {
+        if (aArgs.seedOverwrite)
+        {
+            aErr.println("Error: --seed-overwrite cannot be combined with --seed-codetables: it "
+                    + "ignores the existing store, and this mode updates the existing store's "
+                    + "codetables only.");
+            return 2;
+        }
+        Path folder = codetablesDir(aArgs, System::getenv);
+        if (folder == null)
+        {
+            aErr.println("Error: --seed-codetables needs a codetables folder: --codetables-dir, "
+                    + ENV_CODETABLES_DIR + " or -D" + SP_CODETABLES_DIR);
+            return 2;
+        }
+        Path target = resolveSeedTargetStore(aArgs);
+        if (!Files.isRegularFile(target))
+        {
+            aErr.println("Error: there is no metadata store at " + target + ". " + SEED_FIRST);
+            return 1;
+        }
+        if (holdsNoMetadata(target))
+        {
+            aErr.println(
+                    "Error: the metadata store at " + target + " holds no metadata. " + SEED_FIRST);
+            return 1;
+        }
+        try
+        {
+            // A dry run is the store class's own (T2 L1): it reads the folder and the store,
+            // applies every refusal and writes nothing - no temporary copy, and every message names
+            // the real store. A real run is the seed's staged path, the staging copy updated in
+            // place (the update's contract allows aTarget == aStore).
+            StoreSeedReport report = aArgs.seedDryRun
+                    ? codetablesUpdates.update(target, target, folder, true)
+                    : runSeeder(
+                            aOptions -> codetablesUpdates.update(aOptions.target(),
+                                    aOptions.target(), folder, false),
+                            StoreSeedOptions.of(target), false, false).report();
+            String verb = aArgs.seedDryRun ? "codetables update (dry run)" : "codetables updated";
+            LOGGER.log(System.Logger.Level.INFO, "Metadata store {0} at {1}: {2}", verb, target,
+                    report.summary());
+            aErr.println("Metadata store " + verb + " at " + target + ": " + report.summary());
+            for (String line : report.codetableLines())
+            {
+                aErr.println("  " + line);
+            }
+            return 0;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            // The store's format refusal is neutral and ends without a full stop; the remedy is
+            // this mode's own sentence.
+            String message = String.valueOf(e.getMessage());
+            String remedy = codetablesRefusalRemedy(e);
+            aErr.println("Error: metadata store codetables update failed: " + message
+                    + (remedy.isEmpty() || message.endsWith(".") ? "" : ".") + remedy);
+            LOGGER.log(System.Logger.Level.DEBUG, "metadata store codetables update failed", e);
+            return 1;
+        }
+    }
+
+
+    /**
+     * Whether the store at {@code aStore} holds no product and no CT package, counted as
+     * {@link StoreCodetablesUpdate} counts them; {@code false} for a store that does not open (the
+     * update refuses that one with the store's own message).
+     */
+    private static boolean holdsNoMetadata(Path aStore)
+    {
+        try (MetadataStore store = MetadataStore.open(aStore))
+        {
+            return new StoreCatalogue(store).heldProducts().isEmpty()
+                    && store.heldCtPackageIds().isEmpty();
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "{0} did not open to count its metadata: {1}",
+                    aStore, e.getMessage());
+            return false;
+        }
+    }
+
+
+    /**
+     * {@code --seed-codetables}' remedy for a store of another format (CTU-C2 3): a newer build's
+     * store needs a newer tool, an older build's a full seed first; empty for any other failure.
+     * The format refusal is found on the failure itself, its cause, or — where the staged run
+     * renamed the staging file in its message ({@link #naming(Exception, String)}) — the original
+     * it keeps as a suppressed exception.
+     */
+    static String codetablesRefusalRemedy(Throwable aFailure)
+    {
+        List<Throwable> candidates = new ArrayList<>();
+        candidates.add(aFailure);
+        Throwable cause = aFailure.getCause();
+        if (cause != null)
+        {
+            candidates.add(cause);
+        }
+        candidates.addAll(List.of(aFailure.getSuppressed()));
+        for (Throwable candidate : candidates)
+        {
+            if (candidate instanceof StoreFormatException sf)
+            {
+                return sf.writtenByNewerBuild() ? " Upgrade this tool."
+                        : " Seed it again with a --seed-cache* mode first.";
+            }
         }
         return "";
     }
@@ -3037,18 +3244,26 @@ public final class CdiscValidate
         // on a typo'd path). Install mode reads the option directly (its target may not exist
         // yet); the sysprop stays the documented lowest configured tier for operators who set it
         // themselves.
-        if (args.installDictionaries && (args.seedCache != null || args.seedCacheFromDir != null
-                || args.seedCacheFromApi))
+        boolean seedCacheMode = args.seedCache != null || args.seedCacheFromDir != null
+                || args.seedCacheFromApi;
+        if (args.installDictionaries && (seedCacheMode || args.seedCodetables))
         {
-            err.println("Error: --install-dictionaries and --seed-cache are mutually exclusive.");
+            err.println("Error: --install-dictionaries and --seed-cache / --seed-codetables are "
+                    + "mutually exclusive.");
             return 2;
         }
         // Cache seeding is a standalone maintenance mode: it rebuilds the unified metadata store
         // from the Python engine's pickles (or the live CDISC Library API) and exits, without
-        // touching any validation input.
-        if (args.seedCache != null || args.seedCacheFromDir != null || args.seedCacheFromApi)
+        // touching any validation input. seedCache refuses --seed-codetables beside it (a fourth
+        // mode, mutually exclusive with the three).
+        if (seedCacheMode)
         {
             return seedCache(args, err);
+        }
+        // The codetables-only update (CTU-C1): the fourth seed mode, standalone like the others.
+        if (args.seedCodetables)
+        {
+            return seedCodetables(args, err);
         }
         // Dictionary installation is the second standalone maintenance mode (D3: same template
         // as --seed-cache): convert local vendor distributions into the store, then exit.
@@ -4164,6 +4379,9 @@ public final class CdiscValidate
         out.println("       --seed-cache-from-dir <dir> seed from an existing pickle directory");
         out.println("       --seed-cache-from-api       seed from the live CDISC Library API");
         out.println("                                   (needs an API key)");
+        out.println("       --seed-codetables           update only the existing store's");
+        out.println("                                   codetables from --codetables-dir; nothing");
+        out.println("                                   else changes, no source is read");
         out.println("       --seed-ref <ref>            branch/tag/commit (default: HEAD branch)");
         out.println(
                 "       --seed-repo-path <path>     path in the repo (default resources/cache)");
@@ -4459,6 +4677,19 @@ public final class CdiscValidate
                         + "with the other seed sources.")
         boolean seedCacheFromApi;
 
+        /**
+         * CTU-C1: the codetables-only update of an existing store, the fourth seed mode (the data
+         * browser's "Seed from → Codetables folder only"). The folder is
+         * {@code --codetables-dir}'s.
+         */
+        @Option(names = "--seed-codetables",
+                description = "Update only the codetables of the existing metadata store from the "
+                        + "codetables folder (--codetables-dir, COREJ_CODETABLES_DIR or "
+                        + "-Dcorej.codetablesDir; required), then exit. Nothing else of the store "
+                        + "changes and no source is read; --seed-dry-run applies. Mutually "
+                        + "exclusive with the other seed sources.")
+        boolean seedCodetables;
+
         @Option(names = "--seed-ref",
                 description = "Branch, tag or commit to fetch; default is the repository's "
                         + "advertised default branch.")
@@ -4504,14 +4735,15 @@ public final class CdiscValidate
         boolean seedForce;
 
         /**
-         * G-350: the CDISC codetables folder a {@code --seed-cache*} run reads into the store's
-         * codetables part. Resolved by {@link CdiscValidate#codetablesDir}; meaningful only in a
-         * seed run (elsewhere it joins the ignore note).
+         * G-350: the CDISC codetables folder a {@code --seed-cache*} or {@code --seed-codetables}
+         * run reads into the store's codetables part. Resolved by
+         * {@link CdiscValidate#codetablesDir}; meaningful only in a seed run (elsewhere it joins
+         * the ignore note).
          */
         @Option(names = "--codetables-dir",
-                description = "With --seed-cache / --seed-cache-from-dir / --seed-cache-from-api: "
-                        + "the folder of CDISC codetable mapping files read into the store's "
-                        + "codetables. Default: COREJ_CODETABLES_DIR, -Dcorej.codetablesDir, else "
+                description = "With --seed-cache / --seed-cache-from-dir / --seed-cache-from-api / "
+                        + "--seed-codetables: the folder of CDISC codetable mapping files read into "
+                        + "the store's codetables. Default: COREJ_CODETABLES_DIR, -Dcorej.codetablesDir, else "
                         + "none (the existing store's codetables are carried forward; "
                         + "--seed-overwrite drops them).")
         @Nullable
@@ -4922,6 +5154,15 @@ public final class CdiscValidate
                 "--seed-force");
 
         /**
+         * The options of a {@code --seed-cache*} run that a {@code --seed-codetables} run has no
+         * use for (CTU-C1): it reads no source, and it publishes the store's own products — joined
+         * to the ignore note there.
+         */
+        private static final Set<String> SEED_SOURCE_NAMES = Set.of("--seed-ref",
+                "--seed-repo-path", "--seed-archive-url-template", "--seed-work-dir",
+                "--seed-force");
+
+        /**
          * The per-type version-<em>selection</em> options (D6): meaningful in a validate run,
          * silent no-ops in the two standalone maintenance modes — joined to the ignore note there,
          * so {@code --install-dictionaries --meddra-version 27.0} does not read as having bound
@@ -5198,7 +5439,7 @@ public final class CdiscValidate
             // read no study and target no standard, so the validation-input requirements below
             // do not apply to them.
             boolean seeding = a.seedCache != null || a.seedCacheFromDir != null
-                    || a.seedCacheFromApi;
+                    || a.seedCacheFromApi || a.seedCodetables;
             boolean installing = a.installDictionaries;
             if (!seeding && !installing && a.data == null && a.defineXmlPath == null)
             {
@@ -5257,7 +5498,8 @@ public final class CdiscValidate
                             || (!a.installDictionaries && INSTALLER_INPUT_NAMES.contains(n))
                             || (!a.installDictionaries && INSTALL_MODE_MODIFIER_NAMES.contains(n))
                             || (maintenance && VERSION_SELECT_NAMES.contains(n))
-                            || (!seeding && SEED_MODE_MODIFIER_NAMES.contains(n)))
+                            || (!seeding && SEED_MODE_MODIFIER_NAMES.contains(n))
+                            || (a.seedCodetables && SEED_SOURCE_NAMES.contains(n)))
                     .distinct().toList();
             if (!ignoredUsed.isEmpty())
             {

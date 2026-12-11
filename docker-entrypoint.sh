@@ -199,12 +199,12 @@ for arg in "$@"; do
     # $STORE is then not the file the run will read, so the notice would be
     # actively wrong. Whole-token matching, for the reason given above.
     case "$arg" in
-    -h|--help|--install-dictionaries|--seed-cache*|-ca|--cache|--cache=*)
+    -h|--help|--install-dictionaries|--seed-cache*|--seed-codetables|-ca|--cache|--cache=*)
         announce_store=0
         ;;
     esac
     case "$arg" in
-    -h|--help|--install-dictionaries|--seed-cache*|--rules-dir|--rules-dir=*)
+    -h|--help|--install-dictionaries|--seed-cache*|--seed-codetables|--rules-dir|--rules-dir=*)
         announce_rules=0
         ;;
     esac

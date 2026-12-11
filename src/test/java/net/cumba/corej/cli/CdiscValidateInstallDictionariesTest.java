@@ -236,7 +236,8 @@ class CdiscValidateInstallDictionariesTest
         try (PrintStream o = new PrintStream(out, true, StandardCharsets.UTF_8);
                 PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8))
         {
-            code = CdiscValidate.run(aArgs, o, e, aDownloads, OfflineCli.NO_ARCHIVE);
+            code = CdiscValidate.run(aArgs, o, e, aDownloads, OfflineCli.NO_ARCHIVE,
+                    net.cumba.cdisc.metadata.store.seed.StoreCodetablesUpdate::update);
         }
         return new Run(code, out.toString(StandardCharsets.UTF_8),
                 err.toString(StandardCharsets.UTF_8));
@@ -688,7 +689,8 @@ class CdiscValidateInstallDictionariesTest
         Path elsewhere = tempDir.resolve("elsewhere");
         CdiscValidate cli = new CdiscValidate(OfflineCli.DENIED, OfflineCli.NO_ARCHIVE,
                 (aTarget, aDryRun, aSkipInstalled) -> new DictionaryInstaller(elsewhere, aDryRun,
-                        aSkipInstalled));
+                        aSkipInstalled),
+                net.cumba.cdisc.metadata.store.seed.StoreCodetablesUpdate::update);
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int code;
         try (PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8))

@@ -2,6 +2,7 @@ package net.cumba.corej.cli;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import net.cumba.cdisc.metadata.store.seed.StoreCodetablesUpdate;
 import net.cumba.datatable.dictionary.convert.DictionarySource;
 
 /**
@@ -24,7 +25,7 @@ import net.cumba.datatable.dictionary.convert.DictionarySource;
  *
  * <p>
  * A test that genuinely wants a download source injects its own
- * {@link CdiscValidate.DictionaryDownloads} through the five-argument overload; a test that wants
+ * {@link CdiscValidate.DictionaryDownloads} through the six-argument overload; a test that wants
  * the production wiring asserts {@link CdiscValidate#httpDownloads()} directly, without running it.
  * ⚑ The Library seam this class used to route ({@code LibraryAccess}) went with the API-backed
  * Define-XML library provider (PLAN-define-ct-evaluation T1-8 a): the define run reads the metadata
@@ -60,10 +61,26 @@ final class OfflineCli
         throw new IOException("pickle-archive downloads are denied in tests (repo " + aRepo + ")");
     };
 
-    /** As {@code CdiscValidate.run(args, out, err)}, but with {@link #DENIED} downloads. */
+    /**
+     * As {@code CdiscValidate.run(args, out, err)}, but with {@link #DENIED} downloads; the
+     * codetables update is the production one (it reaches no network).
+     */
     static int run(String[] aArgs, PrintStream aOut, PrintStream aErr) throws Exception
     {
-        return CdiscValidate.run(aArgs, aOut, aErr, DENIED, NO_ARCHIVE);
+        return run(aArgs, aOut, aErr, StoreCodetablesUpdate::update);
+    }
+
+
+    /**
+     * As {@link #run(String[], PrintStream, PrintStream)}, with {@code aUpdates} as the
+     * {@code --seed-codetables} seam (CTU-C6) — for a case that plays another program publishing
+     * the store during the update.
+     */
+    static int run(String[] aArgs, PrintStream aOut, PrintStream aErr,
+            CdiscValidate.CodetablesUpdates aUpdates)
+        throws Exception
+    {
+        return CdiscValidate.run(aArgs, aOut, aErr, DENIED, NO_ARCHIVE, aUpdates);
     }
 
 

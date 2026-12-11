@@ -96,7 +96,9 @@ class CdiscValidateUsageTest
             "/ ~/.cumbaDataBrowser/metadata-cache.zip)",
             "Metadata store seeding (runs standalone and exits):", "--seed-cache [<repoUri>]",
             "rebuild the unified metadata store from", "--seed-cache-from-dir <dir>",
-            "--seed-cache-from-api", "(needs an API key)", "--seed-overwrite",
+            "--seed-cache-from-api", "(needs an API key)", "--seed-codetables",
+            "update only the existing store's", "codetables from --codetables-dir; nothing",
+            "else changes, no source is read", "--seed-overwrite",
             "re-acquire everything, ignoring what the", "store already holds", "--seed-force",
             "publish a seed that would drop products", "that yields nothing is never published",
             "--seed-dry-run", "report without touching the store", "--codetables-dir <dir>",
@@ -226,7 +228,9 @@ class CdiscValidateUsageTest
         // for --dataset-domain, --date-month-names and --date-layout, whose note shared a line).
         // 204 since PLAN-feature-seed-product-loss-override P4 (SL-C12): the 3-line --seed-force
         // entry after --seed-overwrite.
-        assertEquals(204, lineCount, "help banner line count changed: " + lineCount);
+        // 207 since PLAN-feature-corej-cli-codetables-update P1 (CTU-C1): the 3-line
+        // --seed-codetables entry after --seed-cache-from-api.
+        assertEquals(207, lineCount, "help banner line count changed: " + lineCount);
         // Exactly 10 of those are blank separator lines (the bare println() calls). Removing one
         // drops the blank-line tally and fails this assertion.
         long blankLines = usage.lines().filter(String::isEmpty).count();

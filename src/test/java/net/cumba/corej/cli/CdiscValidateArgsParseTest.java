@@ -469,6 +469,20 @@ class CdiscValidateArgsParseTest
 
 
     /**
+     * CTU-C1: {@code --seed-codetables} is a plain switch, off unless given, and a standalone
+     * maintenance mode — it needs no {@code --data} / {@code --define-xml-path}.
+     */
+    @Test
+    void parse_seedCodetables_defaultsOffAndIsAMaintenanceMode() throws Exception
+    {
+        assertFalse(booleanField(parse("--seed-cache"), "seedCodetables"),
+                "absent --seed-codetables leaves the flag off");
+        assertTrue(booleanField(parse("--seed-codetables"), "seedCodetables"),
+                "parses without --data or --define-xml-path");
+    }
+
+
+    /**
      * F-cli-03. Tightening {@code --max-errors-per-rule} from {@code find()} to {@code matches()}
      * must not lose the documented Python-CLI tuple form, which is the reason the regex was ever a
      * search rather than a full match.
